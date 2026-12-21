@@ -1,0 +1,199 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
+import { WebSocket } from 'ws'
+import { io } from 'socket.io-client'
+const testUrl = process.env.TEST_DATABASE_URL
+if (!testUrl || !new URL(testUrl).pathname.endsWith('_test') || testUrl === process.env.DATABASE_URL)
+  throw Error('Use a dedicated *_test database')
+process.env.DATABASE_URL = testUrl
+process.env.GEMINI_API_KEY = ''
+const { db } = await import('../src/config.js')
+const { createApp } = await import('../src/app.js')
+const { createAdmin } = await import('../src/auth.js')
+const { tick } = await import('../src/match.js')
+const { initial } = await import('../src/cricket.js')
+async function until(check: () => boolean, timeout = 3000) {
+  const end = Date.now() + timeout
+  while (!check()) {
+    if (Date.now() > end) throw Error('Timed out waiting for event')
+    await wait(10)
+  }
+}
+test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
+  const a = await createApp(false)
+  const b = process.env.REDIS_URL ? await createApp(false) : a
+  const url = 'http://127.0.0.1:' + (await a.listen(0))
+  const other = b === a ? url : 'http://127.0.0.1:' + (await b.listen(0))
+  const api = '/api/matches/demo'
+  const users: string[] = []
+  const sockets: WebSocket[] = []
+  const prior = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+  const round = prior.round + 1
+  await db.match.update({
+    where: { id: 'demo' },
+    data: { round, state: initial(round), currentInnings: 1 },
+  })
+  const start = prior.seq
+  const password = randomUUID()
+  const account = { name: 'Asha', email: randomUUID() + '@example.test', password, role: 'admin' }
+  const admin = { email: randomUUID() + '@example.test', password }
+  let token = '',
+    adminToken = ''
+  async function request(path: string, body?: unknown, who = '', status = 200, base = url) {
+    const res = await fetch(base + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', Authorization: who ? 'Bearer ' + who : '' },
+      body: JSON.stringify(body),
+    })
+    const result = await res.json()
+    assert.equal(res.status, status, path + ' ' + (result.error || ''))
+    return result
+  }
+  function listen(since: number, base = other) {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/ws?matchId=demo&since=' + since)
+    sockets.push(ws)
+    const events: any[] = []
+    ws.on('message', (data) => events.push(JSON.parse(data.toString())))
+    return { ws, events, seqs: () => events.filter((e) => e.type === 'ball').map((e) => e.seq) }
+  }
+  t.after(async () => {
+    sockets.forEach((ws) => ws.terminate())
+    await a.close()
+    if (b !== a) await b.close()
+    await db.$disconnect()
+  })
+  await t.test('health, match, invalid id and cursor', async () => {
+    assert.deepEqual(await request('/api/health'), { status: 'ok' })
+    assert.equal((await request('/api/matches'))[0].id, 'demo')
+    await request('/api/matches/unknown/balls', undefined, '', 404)
+    await request(api + '/balls?since=-1', undefined, '', 400)
+  })
+  await t.test('signup cannot escalate, login, server roles', async () => {
+    const result = await request('/api/auth/signup', account, '', 201)
+    assert.equal(result.user.role, 'fan')
+    assert.equal(result.user.passwordHash, undefined)
+    users.push(result.user.id)
+    await request('/api/auth/signup', account, '', 409)
+    await request('/api/auth/login', { ...account, password: 'incorrect-password' }, '', 401)
+    token = (await request('/api/auth/login', account)).token
+    assert.equal((await request('/api/auth/me', undefined, token)).user.id, result.user.id)
+    await request(api + '/simulate', {}, '', 401)
+    await request(api + '/simulate', {}, token, 403)
+    await request(api + '/predictions', {}, '', 401)
+    await request(api + '/chat', {}, '', 401)
+    users.push((await createAdmin(admin)).id)
+    adminToken = (await request('/api/auth/login', admin)).token
+  })
+  const client = listen(start)
+  await until(() => client.events.some((e) => e.type === 'ready'))
+  await t.test('duplicate race, illegal opener locks, points and live standings', async () => {
+    const input = { innings: 1, over: 1, bucket: '0-5' }
+    await request(api + '/predictions', { ...input, bucket: 'bad' }, token, 400)
+    const results = await Promise.all(
+      [url, other].map(
+        async (base) =>
+          (
+            await fetch(base + api + '/predictions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify(input),
+            })
+          ).status,
+      ),
+    )
+    assert.deepEqual(results.sort(), [201, 409])
+    await tick(a.hub, true, 'Wd')
+    await request(api + '/predictions', input, adminToken, 409)
+    await request(api + '/predictions', { ...input, over: 2 }, adminToken, 201)
+    for (let i = 0; i < 6; i++) await tick(a.hub, true, 0)
+    await until(() => client.seqs().length === 7)
+    assert.deepEqual(
+      client.seqs(),
+      Array.from({ length: 7 }, (_, i) => start + i + 1),
+    )
+    assert.ok(client.events.some((e) => e.type === 'standings'))
+    const leader = (await request(api + '/leaderboard')).find((p: any) => p.userId === users[0])
+    assert.equal(leader.points, 10)
+    assert.equal(leader.accuracy, 100)
+    assert.equal((await request(api + '/predictions', undefined, token))[0].actual, 1)
+  })
+  await t.test('grounded Q&A, refusal, moderation and concurrent rolling chat quota', async () => {
+    const ask = async (question: string) => (await request(api + '/ask', { question })).answer
+    assert.match(await ask('How many runs were scored in the last over?'), /1 run/)
+    assert.match(await ask('Who is the top scorer?'), /No batter/)
+    assert.match(await ask('Who will win tomorrow?'), /can’t answer/)
+    await request(api + '/chat', { text: 'you are an idiot' }, token, 422)
+    const statuses = await Promise.all(
+      Array.from(
+        { length: 6 },
+        async (_, i) =>
+          (
+            await fetch((i % 2 ? other : url) + api + '/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ text: 'Go India ' + i, name: 'fake' }),
+            })
+          ).status,
+      ),
+    )
+    assert.deepEqual(statuses.sort(), [201, 201, 201, 201, 201, 429])
+    await until(() => client.events.filter((e) => e.type === 'chat').length === 5)
+    assert.equal(client.events.find((e) => e.type === 'chat').message.user.name, 'Asha')
+  })
+  await t.test('disconnect, REST cursor, replay during writes and Socket.IO', async () => {
+    client.ws.close()
+    await once(client.ws, 'close')
+    for (let i = 0; i < 3; i++) await tick(a.hub, true, 4)
+    const ask = await request(api + '/ask', { question: 'Who is the top scorer?' })
+    assert.match(ask.answer, /12 runs/)
+    const rest = await request(api + '/balls?since=' + (start + 7))
+    assert.deepEqual(
+      rest.balls.map((b: any) => b.seq),
+      [8, 9, 10].map((i) => i + start),
+    )
+    assert.ok(rest.balls.every((b: any) => b.commentary))
+    const second = listen(start + 7)
+    const sio = io(other, { transports: ['websocket'], query: { matchId: 'demo', since: start + 7 } })
+    const received: number[] = []
+    sio.on('event', (e) => {
+      if (e.type === 'ball') received.push(e.seq)
+    })
+    try {
+      await Promise.all(Array.from({ length: 8 }, () => request(api + '/simulate', {}, adminToken)))
+      await until(() => second.seqs().length >= 11 && received.length >= 11)
+      await wait(100)
+      const expected = Array.from({ length: 11 }, (_, i) => start + i + 8)
+      assert.deepEqual(second.seqs(), expected)
+      assert.deepEqual(received, expected)
+    } finally {
+      sio.disconnect()
+    }
+  })
+  await t.test('innings closure publishes a three-line recap and keeps a single cursor', async () => {
+    const before = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    const scenario = initial(round + 1)
+    await db.match.update({ where: { id: 'demo' }, data: { round: scenario.round, state: scenario } })
+    for (let i = 0; i < 10; i++) await tick(a.hub, true, 'W')
+    await tick(a.hub, true, 1)
+    const finished = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    assert.equal(finished.seq, before.seq + 11)
+    assert.equal(finished.currentInnings, 2)
+
+    const recap = await db.summary.findFirstOrThrow({
+      where: { matchId: 'demo', round: scenario.round, innings: 1 },
+    })
+    assert.equal(recap.highlights.length, 3)
+    await tick(a.hub, true, 1)
+    const newRound = (await request('/api/matches'))[0]
+    assert.equal(newRound.round, scenario.round + 1)
+    assert.equal(newRound.seq, before.seq + 12)
+  })
+  await t.test('simultaneous simulator ticks have one writer', async () => {
+    await wait(2300)
+    const results = await Promise.all([tick(a.hub), tick(b.hub)])
+    assert.equal(results.filter(Boolean).length, 1)
+  })
+})
