@@ -1,0 +1,114 @@
+import type {Prisma} from '@prisma/client'
+import {db,HttpError,report} from './config.js'
+import {initial,windowFor,deliver,points,buckets,type State,type Outcome} from './cricket.js'
+import {asBall,Hub,snapshot} from './hub.js'
+import {line,commentary,highlights,answer,facts,abusive} from './ai.js'
+
+const matchId='demo'
+const where={id:matchId}
+const userSelect={id:true,name:true}
+const include={user:{select:userSelect}}
+export async function bootstrap(){
+ await db.match.upsert({where,update:{status:'live'},create:{...where,name:'India vs Australia',team1:'India',team2:'Australia',state:initial()}})
+}
+async function lock(tx:Prisma.TransactionClient){
+ await tx.$queryRaw`SELECT id FROM "Match" WHERE id = ${matchId} FOR UPDATE`
+ const match=await tx.match.findUniqueOrThrow({where})
+ return {match,state:match.state as unknown as State}
+}
+export async function tick(hub:Hub,manual=false,forced?:Outcome){
+ const committed=await db.$transaction(async tx=>{
+  const {state:prev,match}=await lock(tx)
+  const [{now}]=await tx.$queryRaw<{now:Date}[]>`SELECT clock_timestamp() AS now`
+  if(!manual&&match.seq&&now.getTime()-match.lastAt.getTime()<2250)return null
+  const {state,delivery,overTotal,settle}=deliver(prev,forced)
+  const {round,innings,over}=delivery
+  const seq=match.seq+1
+  const ball=await tx.ball.create({data:{...delivery,matchId,seq,createdAt:now,commentary:line(delivery)}})
+  const updated=await tx.match.update({where,data:{seq,state,lastAt:now,currentInnings:innings,round}})
+  if(settle){
+    await Promise.all(buckets.map(bucket=>tx.prediction.updateMany({
+      where:{matchId,round,innings,over,bucket,points:null,void:false},
+      data:{actual:overTotal,points:points(bucket,overTotal)}
+    })))
+  }
+  if(state.current.finished)await tx.prediction.updateMany({where:{matchId,round,innings,over:{gt:over},points:null},data:{void:true}})
+  return {ball,updated,delivery,state,settle}
+ })
+ if(!committed)return
+ const {ball,updated,delivery,state,settle}=committed
+ const event=asBall(ball,updated)
+ hub.publish(event)
+ if(settle)hub.publish({type:'standings',matchId})
+ void commentary(delivery).then(async text=>{
+   if(!text)return
+   await db.ball.update({where:{id:ball.id},data:{commentary:text,ai:true}})
+   hub.publish({type:'commentary',matchId,seq:ball.seq,commentary:text})
+ }).catch(report)
+ if(state.current.finished)void highlights(state.current).then(async lines=>{
+    const summary=await db.summary.create({data:{matchId,innings:state.innings,round:state.round,highlights:lines}})
+    hub.publish({type:'summary',matchId,summary})
+ }).catch(report)
+ return event
+}
+export function simulate(hub:Hub){
+ let busy=false
+ const check=async()=>{
+   if(busy)return
+   busy=true
+   try{await tick(hub)}catch(error){report(error)}finally{busy=false}
+ }
+ void check()
+ return setInterval(check,250)
+}
+export async function matches(){return [snapshot(await db.match.findUniqueOrThrow({where}))]}
+export async function centre(){
+ return db.$transaction(async tx=>{
+  const match=await tx.match.findUniqueOrThrow({where})
+  const balls=await tx.ball.findMany({where:{matchId,round:match.round},orderBy:{seq:'asc'}})
+  const summary=await tx.summary.findFirst({where:{matchId},orderBy:{id:'desc'}})
+  return {match:snapshot(match),balls,summary}
+ },{isolationLevel:'RepeatableRead'})
+}
+export async function predict(userId:string,input:{round?:number,innings:number,over:number,bucket:string}){
+ return db.$transaction(async tx=>{
+  const {state}=await lock(tx)
+  const next=windowFor(state)
+  if(input.over!==next.over||input.innings!==next.innings||(input.round!==undefined&&input.round!==next.round))throw new HttpError(409,'That over is locked. Pick the new over.')
+  return tx.prediction.create({data:{userId,matchId,...next,bucket:input.bucket}})
+ })
+}
+export function history(userId:string){
+ return db.prediction.findMany({where:{userId,matchId},orderBy:{id:'desc'},take:50})
+}
+export async function board(){
+ return db.$queryRaw`SELECT u.id AS "userId", u.name, COALESCE(SUM(p.points),0)::int AS points,
+  COUNT(*) FILTER(WHERE p.points=10)::int AS correct, COUNT(p.points)::int AS total,
+  COALESCE(ROUND(100.0 * COUNT(*) FILTER(WHERE p.points=10) / NULLIF(COUNT(p.points),0)),0)::int AS accuracy,
+  (ROW_NUMBER() OVER (ORDER BY COALESCE(SUM(p.points),0) DESC, COUNT(*) FILTER(WHERE p.points=10) DESC, u.id))::int AS rank
+  FROM "Prediction" p JOIN "User" u ON p."userId"=u.id
+  WHERE p."matchId"=${matchId} AND NOT p.void GROUP BY u.id ORDER BY rank`
+}
+export async function messages(){
+ return (await db.chatMessage.findMany({where:{matchId},include,orderBy:{id:'desc'},take:60})).reverse()
+}
+export async function post(hub:Hub,userId:string,text:string){
+ if(await abusive(text))throw new HttpError(422,'That message was blocked. Keep the chat respectful.')
+ const message=await db.$transaction(async tx=>{
+   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`
+   const [{now}]=await tx.$queryRaw<{now:Date}[]>`SELECT clock_timestamp() AS now`
+   const count=await tx.chatMessage.count({where:{userId,createdAt:{gt:new Date(now.getTime()-10000)}}})
+   if(count>=5)throw new HttpError(429,'Five messages in ten seconds. Try again shortly.')
+   return tx.chatMessage.create({data:{userId,matchId,text,createdAt:now},include})
+ })
+ hub.publish({type:'chat',matchId,message})
+ return message
+}
+export async function ask(question:string){
+ const match=await db.match.findUniqueOrThrow({where})
+ const state=match.state as unknown as State
+ const last=await db.ball.findUnique({where:{matchId_seq:{matchId,seq:match.seq}}})
+ const over=Math.floor(state.current.legalBalls/6)
+ const previous=over?await db.ball.aggregate({where:{matchId,round:match.round,innings:match.currentInnings,over,seq:{lte:match.seq}},_sum:{totalRuns:true}}):null
+ return {answer:await answer(question,facts(state,last??undefined,previous?._sum.totalRuns??null))}
+}

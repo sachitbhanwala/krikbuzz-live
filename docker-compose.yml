@@ -5,6 +5,7 @@ x-api: &api
   restart: unless-stopped
   environment: &env
     PORT: 4000
+    HOST: 0.0.0.0
     PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:4080}
     JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
     DATABASE_URL: postgresql://krik:${POSTGRES_PASSWORD:?Set a hex password}@db:5432/krikbuzz
