@@ -113,3 +113,11 @@ model Summary {
 
   @@unique([matchId, round, innings])
 }
+
+model PushSubscription {
+  id Int @id @default(autoincrement())
+  endpoint String @unique
+  auth String
+  p256dh String
+  createdAt DateTime @default(now())
+}

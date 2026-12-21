@@ -12,6 +12,7 @@ USER node
 CMD ["npm","start"]
 FROM base AS web-build
 COPY frontend frontend
+COPY backend/src/cricket.ts backend/src/cricket.ts
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w frontend
 FROM nginx:alpine AS web

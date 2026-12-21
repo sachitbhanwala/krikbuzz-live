@@ -1,142 +1,215 @@
-import type {Server as HTTP} from 'node:http'
-import {randomUUID} from 'node:crypto'
-import {Server} from 'socket.io'
-import {WebSocketServer,WebSocket} from 'ws'
-import {Redis} from 'ioredis'
-import type {Ball,Match} from '@prisma/client'
-import {db,env,report,HttpError} from './config.js'
-import {windowFor,type State} from './cricket.js'
+import { setTimeout as wait } from 'node:timers/promises'
+import type { Server as HTTP } from 'node:http'
+import { randomUUID } from 'node:crypto'
+import { Server } from 'socket.io'
+import { WebSocketServer, WebSocket } from 'ws'
+import { Redis } from 'ioredis'
+import type { Ball, Match } from '@prisma/client'
+import { db, env, report, HttpError } from './config.js'
+import { windowFor, type State } from './cricket.js'
 
-export function snapshot(m:Match){
- const state=m.state as unknown as State
- return {id:m.id,name:m.name,status:m.status,seq:m.seq,innings:m.currentInnings,round:m.round,state,next:windowFor(state)}
+export function snapshot(m: Match) {
+  const state = m.state as unknown as State
+  return {
+    id: m.id,
+    name: m.name,
+    status: m.status,
+    seq: m.seq,
+    innings: m.currentInnings,
+    round: m.round,
+    state,
+    next: windowFor(state),
+  }
 }
-export function cursor(value:unknown){
- if(value===undefined||value===null)return 0
- if(!/^\d{1,10}$/.test(String(value))||Number(value)>2147483647)throw new HttpError(400,'Invalid sequence.')
- return Number(value)
+export function cursor(value: unknown) {
+  if (value === undefined || value === null) return 0
+  if (!/^\d{1,10}$/.test(String(value)) || Number(value) > 2147483647)
+    throw new HttpError(400, 'Invalid sequence.')
+  return Number(value)
 }
-type Event={type:string,matchId:string,seq?:number,[key:string]:unknown}
-export const asBall=(b:Ball,match?:Match):Event=>({...b,type:'ball',...(match?{match:snapshot(match)}:{})})
-type Peer={last:number,send:(event:Event)=>void,close:()=>void,pending:Event[]|null}
-const channel='krikbuzz:'+new URL(env.DATABASE_URL).pathname
-export class Hub{
- private peers=new Set<Peer>()
- private source=randomUUID()
- private pub?:Redis
- private sub?:Redis
- private io:Server
- private raw=new WebSocketServer({noServer:true,maxPayload:1024})
- private heartbeat:NodeJS.Timeout
- private repair:NodeJS.Timeout
- constructor(server:HTTP){
-  const allowed=(origin?:string)=>!origin||origin===env.PUBLIC_ORIGIN
-  this.io=new Server(server,{transports:['websocket'],destroyUpgrade:false,serveClient:false,maxHttpBufferSize:2048,allowRequest:(req,cb)=>cb(null,allowed(req.headers.origin))})
-  this.io.on('connection',socket=>{
-    const {matchId,since}=socket.handshake.query
-    if(matchId!=='demo')return void socket.disconnect()
-    try{
-     const peer=this.attach(cursor(since),event=>socket.emit('event',event),()=>socket.disconnect(true))
-     socket.on('disconnect',()=>this.peers.delete(peer))
-    }catch{socket.disconnect()}
-  })
-  const alive=new WeakSet<WebSocket>()
-  server.on('upgrade',(req,socket,head)=>{
-   try{
-    const url=new URL(req.url!,'http://localhost')
-    if(url.pathname==='/socket.io/')return
-    if(url.pathname!=='/ws'||url.searchParams.get('matchId')!=='demo'||!allowed(req.headers.origin))return socket.destroy()
-    const since=cursor(url.searchParams.get('since'))
-    this.raw.handleUpgrade(req,socket,head,ws=>{
-      alive.add(ws)
-      ws.on('pong',()=>alive.add(ws))
-      ws.on('error',()=>ws.terminate())
-      const peer=this.attach(since,event=>{
-       if(ws.bufferedAmount>4*1024*1024)return ws.terminate()
-       if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(event))
-      },()=>ws.terminate())
-      ws.on('close',()=>this.peers.delete(peer))
+type Event = { type: string; matchId: string; seq?: number; [key: string]: unknown }
+export const asBall = (b: Ball, match?: Match): Event => ({
+  ...b,
+  type: 'ball',
+  ...(match ? { match: snapshot(match) } : {}),
+})
+type Peer = {
+  backlog?: () => number
+  last: number
+  send: (event: Event) => void
+  close: () => void
+  pending: Event[] | null
+}
+const channel = 'krikbuzz:' + new URL(env.DATABASE_URL).pathname
+export class Hub {
+  private peers = new Set<Peer>()
+  private source = randomUUID()
+  private pub?: Redis
+  private sub?: Redis
+  private io: Server
+  private raw = new WebSocketServer({ noServer: true, maxPayload: 1024 })
+  private heartbeat: NodeJS.Timeout
+  private repair: NodeJS.Timeout
+  constructor(server: HTTP) {
+    const allowed = (origin?: string) => !origin || origin === env.PUBLIC_ORIGIN
+    this.io = new Server(server, {
+      transports: ['websocket'],
+      destroyUpgrade: false,
+      serveClient: false,
+      maxHttpBufferSize: 2048,
+      allowRequest: (req, cb) => cb(null, allowed(req.headers.origin)),
     })
-   }catch{socket.destroy()}
-  })
-  this.heartbeat=setInterval(()=>{for(const ws of this.raw.clients){
-    if(!alive.delete(ws))ws.terminate()
-    else ws.ping()
-  }},25000)
-  // A lost publication (Redis outage or a crashed writer) is recoverable from Postgres.
-  this.repair=setInterval(()=>this.checkHead().catch(report),450)
- }
- async connect(){
-  if(!env.REDIS_URL)return
-  const options={maxRetriesPerRequest:1,enableOfflineQueue:false,lazyConnect:true}
-  this.pub=new Redis(env.REDIS_URL,options)
-  this.sub=this.pub.duplicate()
-  for(const c of [this.pub,this.sub])c.on('error',report)
-  this.sub.on('message',(_,data)=>{
-   try{const {source,event}=JSON.parse(data); if(source!==this.source)this.local(event)}catch(err){report(err)}
-  })
-  await Promise.all([this.pub.connect(),this.sub.connect()])
-  await this.sub.subscribe(channel)
- }
- private attach(last:number,send:Peer['send'],close:Peer['close']){
-   const peer:Peer={last,send,close,pending:[]}
-   this.peers.add(peer)
-   this.replay(peer).catch(err=>{report(err);close()})
-   return peer
- }
- private async replay(p:Peer){
-   const head=await db.match.findUniqueOrThrow({where:{id:'demo'}})
-   if(p.last>head.seq)return p.close()
-   while(p.last<head.seq&&this.peers.has(p)){
-    const page=await db.ball.findMany({where:{matchId:'demo',seq:{gt:p.last,lte:head.seq}},orderBy:{seq:'asc'},take:250})
-    if(!page.length)throw Error('Missing sequence')
-    for(const row of page){
-     if(row.seq!==p.last+1)throw Error('Non-contiguous replay')
-     p.send(asBall(row));p.last=row.seq
+    this.io.on('connection', (socket) => {
+      const { matchId, since } = socket.handshake.query
+      if (matchId !== 'demo') return void socket.disconnect()
+      try {
+        const peer = this.attach(
+          cursor(since),
+          (event) => socket.emit('event', event),
+          () => socket.disconnect(true),
+        )
+        socket.on('disconnect', () => this.peers.delete(peer))
+      } catch {
+        socket.disconnect()
+      }
+    })
+    const alive = new WeakSet<WebSocket>()
+    server.on('upgrade', (req, socket, head) => {
+      try {
+        const url = new URL(req.url!, 'http://localhost')
+        if (url.pathname === '/socket.io/') return
+        if (
+          url.pathname !== '/ws' ||
+          url.searchParams.get('matchId') !== 'demo' ||
+          !allowed(req.headers.origin)
+        )
+          return socket.destroy()
+        const since = cursor(url.searchParams.get('since'))
+        this.raw.handleUpgrade(req, socket, head, (ws) => {
+          alive.add(ws)
+          ws.on('pong', () => alive.add(ws))
+          ws.on('error', () => ws.terminate())
+          const peer = this.attach(
+            since,
+            (event) => {
+              if (ws.bufferedAmount > 4 * 1024 * 1024) return ws.terminate()
+              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event))
+            },
+            () => ws.terminate(),
+            () => ws.bufferedAmount,
+          )
+          ws.on('close', () => this.peers.delete(peer))
+        })
+      } catch {
+        socket.destroy()
+      }
+    })
+    this.heartbeat = setInterval(() => {
+      for (const ws of this.raw.clients) {
+        if (!alive.delete(ws)) ws.terminate()
+        else ws.ping()
+      }
+    }, 25000)
+    // A lost publication (Redis outage or a crashed writer) is recoverable from Postgres.
+    this.repair = setInterval(() => this.checkHead().catch(report), 450)
+  }
+  async connect() {
+    if (!env.REDIS_URL) return
+    const options = { maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: true }
+    this.pub = new Redis(env.REDIS_URL, options)
+    this.sub = this.pub.duplicate()
+    for (const c of [this.pub, this.sub]) c.on('error', report)
+    this.sub.on('message', (_, data) => {
+      try {
+        const { source, event } = JSON.parse(data)
+        if (source !== this.source) this.local(event)
+      } catch (err) {
+        report(err)
+      }
+    })
+    await Promise.all([this.pub.connect(), this.sub.connect()])
+    await this.sub.subscribe(channel)
+  }
+  private attach(last: number, send: Peer['send'], close: Peer['close'], backlog?: () => number) {
+    const peer: Peer = { last, send, close, backlog, pending: [] }
+    this.peers.add(peer)
+    this.replay(peer).catch((err) => {
+      report(err)
+      close()
+    })
+    return peer
+  }
+  private async replay(p: Peer) {
+    const head = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    if (p.last > head.seq) {
+      p.send({ type: 'reset', matchId: 'demo' })
+      p.last = 0
     }
-   }
-   if(!this.peers.has(p))return
-   p.send({type:'ready',matchId:'demo',match:snapshot(head)})
-   const queued=p.pending!
-   p.pending=null
-   for(const event of queued)this.dispatch(p,event)
- }
- private dispatch(p:Peer,event:Event){
-   if(p.pending){
-     if(p.pending.length>1000)return p.close()
-     p.pending.push(event);return
-   }
-   if(event.type==='ball'){
-    if(event.seq!<=p.last)return
-    if(event.seq!==p.last+1){
-      p.pending=[event]
-      this.replay(p).catch(err=>{report(err);p.close()})
+    while (p.last < head.seq && this.peers.has(p)) {
+      while (this.peers.has(p) && p.backlog && p.backlog() > 512 * 1024) await wait(20)
+      if (!this.peers.has(p)) return
+      const page = await db.ball.findMany({
+        where: { matchId: 'demo', seq: { gt: p.last, lte: head.seq } },
+        orderBy: { seq: 'asc' },
+        take: 250,
+      })
+      if (!page.length) throw Error('Missing sequence')
+      for (const row of page) {
+        if (row.seq !== p.last + 1) throw Error('Non-contiguous replay')
+        p.send(asBall(row))
+        p.last = row.seq
+      }
+    }
+    if (!this.peers.has(p)) return
+    p.send({ type: 'ready', matchId: 'demo', match: snapshot(head) })
+    const queued = p.pending!
+    p.pending = null
+    for (const event of queued) this.dispatch(p, event)
+  }
+  private dispatch(p: Peer, event: Event) {
+    if (p.pending) {
+      if (p.pending.length > 1000) return p.close()
+      p.pending.push(event)
       return
     }
-    p.last=event.seq
-   }
-   p.send(event)
- }
- private local(event:Event){
-   if(event.matchId!=='demo')return
-   for(const peer of this.peers)this.dispatch(peer,event)
- }
- private async checkHead(){
-   if(!this.peers.size)return
-   const head=await db.match.findUniqueOrThrow({where:{id:'demo'}})
-   if(![...this.peers].some(p=>!p.pending&&p.last<head.seq))return
-   const ball=await db.ball.findUniqueOrThrow({where:{matchId_seq:{matchId:'demo',seq:head.seq}}})
-   this.local(asBall(ball,head))
- }
- publish(event:Event){
-   this.local(event)
-   this.pub?.publish(channel,JSON.stringify({event,source:this.source})).catch(report)
- }
- async close(){
-   clearInterval(this.heartbeat);clearInterval(this.repair)
-   this.pub?.disconnect();this.sub?.disconnect()
-   for(const peer of this.peers)peer.close()
-   this.raw.close()
-   await this.io.close()
- }
+    if (event.type === 'ball') {
+      if (event.seq! <= p.last) return
+      if (event.seq !== p.last + 1) {
+        p.pending = [event]
+        this.replay(p).catch((err) => {
+          report(err)
+          p.close()
+        })
+        return
+      }
+      p.last = event.seq
+    }
+    p.send(event)
+  }
+  private local(event: Event) {
+    if (event.matchId !== 'demo') return
+    for (const peer of this.peers) this.dispatch(peer, event)
+  }
+  private async checkHead() {
+    if (!this.peers.size) return
+    const head = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    if (![...this.peers].some((p) => !p.pending && p.last < head.seq)) return
+    const ball = await db.ball.findUniqueOrThrow({
+      where: { matchId_seq: { matchId: 'demo', seq: head.seq } },
+    })
+    this.local(asBall(ball, head))
+  }
+  publish(event: Event) {
+    this.local(event)
+    this.pub?.publish(channel, JSON.stringify({ event, source: this.source })).catch(report)
+  }
+  async close() {
+    clearInterval(this.heartbeat)
+    clearInterval(this.repair)
+    this.pub?.disconnect()
+    this.sub?.disconnect()
+    for (const peer of this.peers) peer.close()
+    this.raw.close()
+    await this.io.close()
+  }
 }
