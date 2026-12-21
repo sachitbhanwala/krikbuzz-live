@@ -1,0 +1,73 @@
+# HTTP and WebSocket reference
+
+All paths share one origin. Send JSON and `Content-Type: application/json` on POSTs. Protected routes accept `Authorization: Bearer <token>` or the same-origin HttpOnly session cookie. The demo has a single match. Replace `:id` with `demo`.
+
+## HTTP
+
+| Method and path | Access | Success |
+| --- | --- | --- |
+| GET /api/health | Public | 200 and exactly `{"status":"ok"}` after a database probe |
+| POST /api/auth/signup | Public | 201 and `{token,user}` for `{email,password,name}` |
+| POST /api/auth/login | Public | 200 and `{token,user}` for `{email,password}` |
+| GET /api/auth/me | Signed in | 200 and `{user}` |
+| POST /api/auth/logout | Browser | 204, clears session cookie |
+| GET /api/matches | Public | 200, array of snapshots |
+| GET /api/matches/:id | Public | 200 and `{match,balls,summary}` for current round and most recent recap |
+| GET /api/matches/:id/balls?since=123 | Public | 200 and `{"balls":[...]}`, exclusive cursor in ascending order, across rounds |
+| POST /api/matches/:id/predictions | Signed in | 201, created pick for the advertised next over |
+| GET /api/matches/:id/predictions | Signed in | 200, latest 50 picks for this user, newest first |
+| GET /api/matches/:id/leaderboard | Public | 200, array of `{rank,userId,name,points,correct,total,accuracy}` |
+| GET /api/matches/:id/chat | Public | 200, latest 60 messages, oldest first |
+| POST /api/matches/:id/chat | Signed in | 201, accepted message with server-derived user, for `{"text":"What an over!"}` |
+| POST /api/matches/:id/ask | Public | 200 and `{"answer":"..."}` for `{"question":"Who is the top scorer?"}` |
+| POST /api/matches/:id/simulate | Admin | 200, one immediate simulated ball. No score input accepted. |
+| GET /api/matches/:id/alerts | Public | 200 and `{publicKey}`, null if Web Push is off |
+| POST /api/matches/:id/alerts | Signed in | 204 for a browser PushSubscription JSON document |
+| POST /api/matches/:id/alerts/remove | Subscription holder | 204 for the matching subscription and auth secret |
+
+User objects contain id, name, email and role. Email addresses are trimmed and lowercased. Passwords are bcrypt-hashed. JWTs expire after seven days. Cookie logout does not revoke independent bearer copies. The browser never stores a bearer token in local storage.
+
+### Picks
+
+Read `next` from the match snapshot. Send the supplied innings and over (both start at 1), plus one of `0-5`, `6-10` or `11+`. The optional round prevents a stale pick from crossing a match reset.
+
+```json
+{"innings":1,"over":5,"bucket":"6-10"}
+```
+
+The example is valid only while over 5 is open. The server serializes picks with deliveries. A pending pick has null points. An unplayed over is marked void. Only settled, non-void picks count in the accuracy denominator. Ties in points break on correct count and then user ID.
+
+### Errors
+
+Errors use `{"error":"message"}`. Typical codes include 400 for malformed requests, 401 for missing or invalid credentials, 403 for insufficient privileges or disallowed origin, 404 for a missing match, 409 for duplicate or locked entries, 422 for moderated chat and 429 for throttling. A valid unsupported question returns a refusal in the normal answer field. Message and question lengths are capped at 280 and 350 characters.
+
+## Socket transports
+
+Use a native client at `/ws?matchId=demo&since=123`. The browser UI uses Socket.IO at `/socket.io/` with the same query and WebSocket-only transport. Socket.IO emits JSON objects on the event named `event`. Native clients receive plain JSON frames.
+
+```js
+const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+let last = 0
+const socket = new WebSocket(scheme + '://' + location.host + '/ws?matchId=demo&since=' + last)
+socket.onmessage = ({ data }) => {
+  const event = JSON.parse(data)
+  if (event.type !== 'ball') return
+  if (event.seq !== last + 1) throw new Error('Reconnect from ' + last)
+  console.log(event.seq, event.batter, event.score, event.wickets)
+  last = event.seq
+}
+```
+
+For an initial visit, load the current snapshot first and start the socket at its sequence to avoid replaying historical rounds. Reconnect from the last **applied** sequence.
+
+| Event | Meaning |
+| --- | --- |
+| ball | Includes seq, matchId, round, innings, over, ball, batter, bowler, runs, extras, extraType, legal, totalRuns, wicket, score, wickets, legalBalls, runRate, commentary, ai and createdAt. Fresh live frames also include the match snapshot. |
+| ready | Replay is complete through the attached match snapshot. A reconnect may receive this before newer buffered deliveries. |
+| commentary | Validated replacement line keyed by seq. Does not advance the ball cursor. |
+| standings | Refresh rankings and signed-in history. |
+| chat | Newly accepted message. De-duplicate by message ID. |
+| summary | Completed innings with three highlights. |
+| reset | Cursor was ahead of this database, for example after a restore. Clear local score history and accept replay from zero. |
+
+`runs` means bat runs, `totalRuns` includes extras and `score` is the cumulative innings total. The delivery field `ball` is the next legal position from 1 to 6. Illegal deliveries can repeat the same position. `seq` uniquely orders them. Only ball events are replayed. Refresh chat, standings and summaries on reconnect.

@@ -1,25 +1,102 @@
 # Krikbuzz Live
 
-A mobile cricket match centre for a continuous India vs Australia T20 simulation. The public match ID is `demo`.
+Follow an always-running India vs Australia T20, predict the next over, chat and ask about the match. The simulator creates every delivery on the server. All rounds share the match ID `demo` and a continuous sequence.
 
-## Setup
+[Architecture and walkthrough](ARCHITECTURE.md) · [HTTP and WebSocket reference](API.md) · [Release checklist](RELEASE.md)
 
-Use Node 22.12+ and PostgreSQL, optionally Redis. Copy `.env.example` to `.env`, configure DATABASE_URL, and set JWT_SECRET to the output of `openssl rand -hex 32`. Run `npm ci && npm run generate && npm run migrate && npm run build && npm start`. Open http://localhost:4080.
+## Start with Docker Compose
 
-For two API processes and an Nginx frontend set POSTGRES_PASSWORD to a fresh hex string in .env, set JWT_SECRET and run `docker compose up --build -d`. This uses its own database volume. Set PUBLIC_ORIGIN to the exact public origin in deployment.
+Install Docker with Compose v2. Run these commands from the repository root on a fresh checkout. Create a new local environment file only if one does not already exist.
 
-## Accounts
+```sh
+test -f .env || cp .env.example .env
+openssl rand -hex 32
+openssl rand -hex 32
+```
 
-Sign up with a unique email and an 8–72 byte password. Signup always creates a fan. For an admin set ADMIN_EMAIL to an unused address and ADMIN_PASSWORD to a unique password of at least 14 characters, run `npm run admin`, then remove these values. In Compose, export both variables temporarily and use `docker compose exec -e ADMIN_EMAIL -e ADMIN_PASSWORD api1 npm run admin`. Existing accounts cannot be promoted through signup or this command.
+Put the first generated value in `JWT_SECRET` and the second in `POSTGRES_PASSWORD`. Compose builds its internal database and Redis URLs. Keep the password hexadecimal for the interpolated URL. Leave the public origin as `http://localhost:4080` for local use. For live model calls, configure the optional provider settings below.
 
-## Match rules
+```sh
+docker compose up --build -d
+docker compose ps
+curl http://localhost:4080/api/health
+```
 
-Each round has up to two 20-over innings. India bat first. One-based over and innings numbers in the API correspond to the visible prediction choices. Scoreboard overs show completed overs plus legal balls. The stream sequence continues across rounds. Extras are explicit, no-balls enable a free hit, and the simulated dismissals are bowled. The simulation models one-run extras without bat runs. A chase ends as soon as the target is reached. Run `npm test` for engine checks.
+Open [the match centre](http://localhost:4080). Nginx serves the Next.js static build and routes API and WebSocket connections to two Node processes. The migration service exits after deploying the schema. PostgreSQL data lives in the `data` volume. Use `docker compose down` to stop the services while preserving data.
 
-## Live updates
+## Run directly with Node
 
-Both `/ws?matchId=demo&since=0` and Socket.IO (WebSocket transport, event named `event`) use a PostgreSQL cursor and Redis fan-out. The server sends missed balls in sequence, then a ready snapshot, then new events. Read [ARCHITECTURE.md](ARCHITECTURE.md) for the race handling and limits.
+Use Node 22.12 or newer, npm and PostgreSQL 15 or newer. Redis 7 is optional for one process. An example for a local PostgreSQL role with permission to create databases follows.
 
-## Participation
+```sh
+createdb krikbuzz
+createdb krikbuzz_test
+test -f .env || cp .env.example .env
+```
 
-Fans submit one 0–5, 6–10 or 11+ pick for the advertised next over. A correct pick scores 10, adjacent 3, otherwise 0. A partial final over settles on innings end. Unplayed overs are void. Chat allows five accepted messages per fan in a rolling ten seconds. Abuse returns 422. Predictions, history and chat posting need a session. Scores, rankings, chat reading and match questions are public.
+Set `DATABASE_URL` and `TEST_DATABASE_URL` to the corresponding PostgreSQL connection strings for your role. Set `JWT_SECRET` to a fresh 32-byte random value. Set `REDIS_URL` to your running Redis service, or leave it empty for single-process use. Use the exact browser origin in `PUBLIC_ORIGIN`.
+
+```sh
+npm ci
+npm run build
+npm run migrate
+npm start
+```
+
+The server binds to 127.0.0.1 on port 4080 by default. `npm run dev` watches backend TypeScript. Rebuild static UI changes with `npm run build -w frontend`. Next exports into `frontend/out`. The API serves that directory in local mode. The Docker web service serves it separately.
+
+## Test logins and roles
+
+**Fan.** Select **Sign in → Create account**. Use a new display name, email and password. A reproducible local example is `fan@example.test` with a password you choose, 8–72 bytes. Log out and sign back in with those credentials. There are no shared accounts or default passwords. The test suites generate fresh, unique users for each run.
+
+**Admin.** Use a new address for `ADMIN_EMAIL` and a unique 14–72 byte password for `ADMIN_PASSWORD`. For local use set them temporarily in the ignored .env and run `npm run admin`. For Compose export the two values in your shell and run `docker compose exec -e ADMIN_EMAIL -e ADMIN_PASSWORD api1 npm run admin`. Remove both settings afterwards. The command only creates a new account. Log in through the same endpoint and use the returned token for `POST /api/matches/demo/simulate`. Never publish live admin credentials.
+
+## Feature status
+
+| Area | Behavior |
+| --- | --- |
+| Live scores | Persistent scorecard, partnerships, run rates, complete current-round feed and over chart. The simulator checks a PostgreSQL time gate every 250 ms. |
+| Reconnect | Native JSON WebSockets for the evaluation contract, Socket.IO for the browser. Both share ordered replay and Redis distribution. |
+| Predictions | The server advertises the next open over. Picks lock at its first delivery. Exact, adjacent and distant picks score 10, 3 and 0. History shows the latest 50 entries. Ranks span all demo rounds. |
+| Chat | Anyone can read the latest 60 messages. Posting requires login. A rolling ten-second limit permits five accepted messages per user across instances. Abuse returns 422. |
+| Match questions | Includes leading scorer, named batter runs, current batter, bowling leader, run rate, wickets, extras, target, previous ball and last completed over. Unknown topics are declined. |
+| AI commentary | Every ball commits with a factual line. A validated asynchronous Gemini composition can replace it. Innings end produces three highlights. |
+| Offline PWA | After an online visit and service worker activation, the app shell and last public scorecard survive an offline reload. Private API responses and writes stay out of the offline cache. |
+| Voice and wickets | Browser speech recognition where supported. Wicket alerts while connected use notification permission. Background delivery additionally requires VAPID, a supported push service and a signed-in fan at subscription time. |
+
+## AI configuration and usage log
+
+Set `GEMINI_API_KEY` on the server to enable live AI. The default model is `gemini-3.5-flash-lite`. Choose an available model for the key using the [Google model catalogue](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite). `GEMINI_BASE_URL` and `GEMINI_MODEL` can target another trusted Gemini-compatible generateContent endpoint. A different wire format requires an adapter. Restart the API after changing environment values.
+
+| Trigger | Input sent when enabled | Validation and fallback |
+| --- | --- | --- |
+| Delivery | One structured delivery and compatible openings and actions | Both fragments must match the supplied options. Otherwise the committed sentence remains. |
+| Supported question | The question and valid phrasings of the requested statistic | Exact choice only. A missing fact or unsupported intent gets a refusal without a provider call. |
+| Chat | Only the proposed message text after local screening | The provider can veto a message. Timeouts or invalid JSON leave the local abuse filter in effect. This fallback can miss contextual abuse. |
+| Innings end | A short list of computed statements | Three distinct supported lines starting with the total, otherwise the first three facts. |
+
+No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. Configure provider quota and billing limits. Continuous simulation can issue about 38,400 commentary requests per day at the fastest normal cadence, plus chat, questions and summaries. Quota or configuration errors trigger a short backoff. No prompt bodies or model secrets are logged.
+
+Development used OpenAI Codex for implementation, tests and documentation, and image generation for the fictional stadium background. Flags come from [flag-icons](https://github.com/lipis/flag-icons) under its [included license](frontend/public/flags-LICENSE.txt). The simulation is fictional. It makes no claim about a real fixture, lineup or result.
+
+## Web Push
+
+Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a contact URL or mailto address) consistently across API instances. Sign in and use the bell on HTTPS or localhost. Disable alerts from the same device to unsubscribe. The backend accepts only allowlisted browser push hosts. Expired subscriptions are deleted on 404 or 410. Without this configuration the bell uses connected-tab notifications. Browser and OS permissions apply.
+
+## Verification
+
+Use a separate database ending in `_test`. The integration suites write users, balls, chat and test rounds. Run them serially. They deliberately disable live model calls. The browser and cluster tests need the production build, and the browser test uses a locally installed Chrome.
+
+```sh
+npm run build
+npm run check
+npm test
+DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/krikbuzz_test' npm run migrate
+npm run integration
+npm run browser
+npm run cluster
+```
+
+In the migration command use the same URL configured in TEST_DATABASE_URL. The cluster run requires Redis and free loopback ports 4491 and 4492. The browser test defaults to 4489. To exercise a running local or hosted service, run `TARGET=http://localhost:4080 CLIENTS=50 BALLS=6 npm run load`. This read-only probe requires synchronized client and server clocks for absolute latency. It also reports the largest arrival spread across clients, which uses only the client clock.
+
+See [RELEASE.md](RELEASE.md) for actual local results, deployment checks and unverified features. The lockfile overrides two transitive Prisma CLI dependencies, deepmerge-ts and effect, for patched releases. Some npm workspace versions mark those overrides as invalid in `npm ls` because Prisma pins earlier versions. Keep the lockfile and rerun the clean install, migrations and test suite when changing Prisma.

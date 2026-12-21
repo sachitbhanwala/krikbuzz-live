@@ -1,0 +1,68 @@
+# How the match centre works
+
+The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. One shared simulation advances even when there are no viewers.
+
+```mermaid
+flowchart TD
+    F[Fan on phone or desktop] -->|HTTPS and WSS| E[Nginx and Next.js export]
+    E -->|REST or upgraded socket| A[Express and hub A]
+    E -->|REST or upgraded socket| B[Express and hub B]
+    A <-->|live events| R[(Redis Pub/Sub)]
+    B <-->|live events| R
+    A <-->|lock, write, replay| D[(PostgreSQL)]
+    B <-->|lock, write, replay| D
+    A -->|bounded requests| G[Gemini adapter]
+    B -->|bounded requests| G
+    A --> P[Browser push service]
+    B --> P
+    P --> F
+```
+
+Local single-process mode serves the same static build from Express. The browser connects via WebSocket-only Socket.IO. Native WebSockets use a separate upgrade path at `/ws`. This keeps the required JSON protocol free of Socket.IO framing. No session affinity is needed after an upgraded connection is established.
+
+## Data model
+
+| Record | Identity and relationships | Purpose |
+| --- | --- | --- |
+| User | Primary ID, unique normalized email | bcrypt password hash, display name and server-owned role |
+| Match | Match ID | Last committed sequence, time, round, innings and a JSON scorecard projection |
+| Ball | Unique match and sequence, index on match, round, innings and over | Immutable delivery facts and cumulative totals. Commentary and its generation flag can be patched separately. |
+| Prediction | Unique match, round, innings, over and user | Bucket, actual runs, awarded points or void state |
+| ChatMessage | References user and match, indexed by user/time and match/ID | Durable moderated text and quota window |
+| Summary | Unique match, round and innings | Three validated highlights |
+| PushSubscription | Unique HTTPS endpoint | Device opt-in and encryption parameters. These are private and never part of the public API. |
+
+The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The demo has exactly one routed match. Its two squads and bowling rotations are fixed simulated lineups. Adding matches would require separate subscriptions, routing and simulation schedules keyed by match.
+
+## From a tick to a fan
+
+1. Each instance checks every 250 ms. A transaction takes a row lock on the match. PostgreSQL time and the last committed timestamp gate automatic deliveries at 2,250 ms. Only one contender advances the projection in each window. Manual admin deliveries take the same lock and deliberately bypass the time gate.
+2. The cricket engine moves to the next innings or round if necessary. It computes the outcome and derives the next state. Runs off the bat and extras are separate. Wides and no-balls do not advance the legal-ball count. Byes and leg byes do not debit the bowler. The model supports one-run extras and bowled dismissals. A no-ball sets a free hit until the next legal ball. An odd number of completed runs swaps ends, as does an over boundary.
+3. The transaction inserts the next ball with a factual fallback line, replaces the snapshot and settles any closing over. Prediction writes compete for the same row lock. No gap exists between checking the open over and inserting a pick. A uniqueness constraint handles duplicate requests from different devices. The first delivery closes the window even if it is illegal. A shortened final over settles on its actual total. Picks for unplayed overs are void.
+4. Only after commit does the writer fan out locally and publish to Redis. An instance identifier suppresses echoes. AI commentary, recaps and optional push notifications run after fan-out. There is no model call inside the delivery transaction.
+5. The UI updates from the ball snapshot. Rankings and personal picks refresh on a standings event. A generated commentary patch replaces only the line for its own sequence.
+
+Run rate is six times runs divided by legal balls. The display 12.3 means 75 balls, not 12.3 decimal overs. The second innings targets one more than the first total. The game ends on target, ten wickets or 120 legal balls. The next tick begins another round without resetting the sequence.
+
+## How reconnect works
+
+Suppose the device has committed sequence 404. It reconnects with `since=404`. The hub first registers a peer in buffering mode, then reads the database head, say 409. It loads 405 through 409 in ascending pages of at most 250. Publications arriving during the reads remain queued. The hub sends a ready snapshot at 409 and drains the queue, skipping any sequence at or below the last one sent. A buffered 410 is now safe to deliver.
+
+If 412 arrives before 411, the peer goes back to replay instead of jumping to 412. A server-side check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. Raw clients get ping/pong checks and replay backpressure. A stalled raw connection exceeding the buffer cap is dropped and must resume. A new browser visit fetches only the current round before opening the socket. A returning browser reads its saved public snapshot first. Its cursor advances with the applied snapshot. It refreshes chat, summaries and standings after reconnect. An old cursor ahead of a restored database triggers a reset frame.
+
+This provides ordered, de-duplicated processing by sequence. It does not promise transport-level exactly-once delivery across crashes. Redis is an accelerator. The durable replay source is PostgreSQL. Chat and commentary are refreshed as current state instead of replayed as ball events.
+
+## How AI stays grounded
+
+For “Who is the top scorer?” the server reads the committed batting figures for this round, sorts actual bat runs and includes any ties. It computes last-over totals from deliveries up to the snapshot sequence. A bounded intent matcher rejects unsupported requests, including attempts to supply a different score. Gemini can select an exact answer from verified choices. If the response adds a number, changes a name or fails parsing, the application returns the verified answer. It never executes generated SQL.
+
+Commentary uses a separate, constrained vocabulary. For example, a wide can pair the stored names with a wide phrase. A boundary or wicket phrase would fail validation. This trades variety for factual control. Moderation is different. It is a classification task with a local abuse filter and an optional model veto. When the provider is unavailable the local filter alone has lower coverage. Model results cannot mutate runs, wickets, ranks or roles.
+
+## What breaks first at 100,000 fans
+
+The first likely limits are socket memory, writable buffers and network egress during synchronized broadcasts. A 3 KB snapshot sent to 100,000 clients is about 300 MB per delivery before framing or TLS. Sending it within one second needs about 2.4 Gbit/s of aggregate egress. The next risks are simultaneous replay queries, chat amplification, prediction contention and a rush of ranking refreshes after every over. The 50-client test does not establish 100,000-client capacity.
+
+- Separate the simulator, API and stateless socket gateways. Scale gateways by open connections, event-loop lag, send queues and bandwidth. Serialize a compact delta once per gateway and send occasional snapshots. Bound every consumer queue.
+- Cache ordered recent deliveries and coalesce identical replay reads. Add reconnect jitter, read replicas for older history, range partitioning and an archive policy. Keep a durable outbox or stream for reliable event publication.
+- Precompute standings and send one versioned update per over. Reduce per-pick invalidations and use an indexed window record with a set-based settlement path. Partition hot chat rooms, batch moderation and enforce quotas at the edge by identity.
+- Move push, summaries and commentary to retriable jobs keyed by match and sequence. Keep authoritative scoring independent of those queues. Measure regional tail latency, dropped sockets and replay recovery under sustained load before promising an SLA.
