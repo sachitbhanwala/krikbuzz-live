@@ -1,0 +1,61 @@
+x-api: &api
+  build:
+    context: .
+    target: api
+  restart: unless-stopped
+  environment: &env
+    PORT: 4000
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:4080}
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+    DATABASE_URL: postgresql://krik:${POSTGRES_PASSWORD:?Set a hex password}@db:5432/krikbuzz
+    REDIS_URL: redis://redis:6379
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+    GEMINI_BASE_URL: ${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    redis: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1))"]
+    interval: 5s
+    timeout: 4s
+    retries: 12
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: krik
+      POSTGRES_DB: krikbuzz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U krik -d krikbuzz"]
+      interval: 3s
+      timeout: 4s
+      retries: 12
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  migrate:
+    build: {context: ., target: api}
+    environment: *env
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["npm","run","migrate"]
+  api1: *api
+  api2: *api
+  web:
+    build: {context: ., target: web}
+    restart: unless-stopped
+    depends_on:
+      api1: {condition: service_healthy}
+      api2: {condition: service_healthy}
+    ports: ["${PORT:-4080}:80"]
+volumes:
+  data:

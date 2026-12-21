@@ -1,0 +1,18 @@
+{
+  "name":"krikbuzz-live","version":"1.0.0","private":true,
+  "workspaces":["backend","frontend"],
+  "engines":{"node":">=22.12"},
+  "scripts":{
+    "generate":"prisma generate --schema backend/prisma/schema.prisma",
+    "migrate":"node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy --schema backend/prisma/schema.prisma",
+    "build":"npm run generate && npm run build -w backend && npm run build -w frontend",
+    "start":"node --env-file-if-exists=.env backend/dist/index.js",
+    "dev":"node --env-file-if-exists=.env --watch --import tsx backend/src/index.ts",
+    "admin":"node --env-file-if-exists=.env --import tsx backend/src/admin.ts",
+    "test":"node --import tsx --test backend/tests/*.test.ts",
+    "integration":"node --env-file-if-exists=.env --import tsx --test backend/tests/contract.ts",
+    "load":"node --import tsx backend/tests/load.ts",
+    "check":"tsc -p backend --noEmit && tsc -p frontend --noEmit"
+  },
+  "devDependencies":{"prettier":"^3.6.2","typescript":"~5.9.3","tsx":"^4.20.0","@types/node":"^22.0.0"}
+}

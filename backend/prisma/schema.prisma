@@ -1,0 +1,115 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  fan
+  admin
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  role         Role          @default(fan)
+  createdAt    DateTime      @default(now())
+  predictions  Prediction[]
+  messages     ChatMessage[]
+}
+
+model Match {
+  id             String        @id
+  name           String
+  team1          String
+  team2          String
+  status         String        @default("live")
+  currentInnings Int           @default(1)
+  round          Int           @default(1)
+  seq            Int           @default(0)
+  state          Json
+  lastAt         DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+  balls          Ball[]
+  predictions    Prediction[]
+  messages       ChatMessage[]
+  summaries      Summary[]
+}
+
+model Ball {
+  id         Int      @id @default(autoincrement())
+  matchId    String
+  match      Match    @relation(fields: [matchId], references: [id])
+  seq        Int
+  round      Int
+  innings    Int
+  over       Int
+  ball       Int
+  batter     String
+  bowler     String
+  runs       Int
+  extras     Int
+  extraType  String?
+  legal      Boolean
+  totalRuns  Int
+  wicket     Boolean
+  score      Int
+  wickets    Int
+  legalBalls Int
+  runRate    Float
+  commentary String
+  ai         Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@unique([matchId, seq])
+  @@index([matchId, round, innings, over])
+}
+
+model Prediction {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  matchId   String
+  match     Match    @relation(fields: [matchId], references: [id])
+  round     Int
+  innings   Int
+  over      Int
+  bucket    String
+  points    Int?
+  actual    Int?
+  void      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([matchId, round, innings, over, userId])
+  @@index([matchId, userId, createdAt])
+}
+
+model ChatMessage {
+  id        Int      @id @default(autoincrement())
+  matchId   String
+  match     Match    @relation(fields: [matchId], references: [id])
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  text      String
+  createdAt DateTime @default(now())
+
+  @@index([matchId, id])
+  @@index([userId, createdAt])
+}
+
+model Summary {
+  id         Int      @id @default(autoincrement())
+  matchId    String
+  match      Match    @relation(fields: [matchId], references: [id])
+  round      Int
+  innings    Int
+  highlights String[]
+  createdAt  DateTime @default(now())
+
+  @@unique([matchId, round, innings])
+}
