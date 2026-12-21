@@ -100,3 +100,11 @@ npm run cluster
 In the migration command use the same URL configured in TEST_DATABASE_URL. The cluster run requires Redis and free loopback ports 4491 and 4492. The browser test defaults to 4489. To exercise a running local or hosted service, run `TARGET=http://localhost:4080 CLIENTS=50 BALLS=6 npm run load`. This read-only probe requires synchronized client and server clocks for absolute latency. It also reports the largest arrival spread across clients, which uses only the client clock.
 
 See [RELEASE.md](RELEASE.md) for actual local results, deployment checks and unverified features. The lockfile overrides two transitive Prisma CLI dependencies, deepmerge-ts and effect, for patched releases. Some npm workspace versions mark those overrides as invalid in `npm ls` because Prisma pins earlier versions. Keep the lockfile and rerun the clean install, migrations and test suite when changing Prisma.
+
+## Single-service Railway deployment
+
+The default Dockerfile target serves the static frontend, HTTP routes and both socket transports on the same Node process. The Compose targets remain separate. Railway reads [railway.json](railway.json), applies migrations before starting the new revision and checks the database through `/api/health` before routing traffic.
+
+Create a PostgreSQL service named `Postgres` and one web service from this repository's root. Set `DATABASE_URL` using the Railway reference `${{Postgres.DATABASE_URL}}`. Generate an independent random `JWT_SECRET` of at least 32 bytes, use `PORT=4080` and route the Railway domain to 4080. Set `PUBLIC_ORIGIN` to the exact HTTPS URL without a trailing slash. The app listens on all container interfaces. Only the web service needs a public HTTP domain. A single instance can run without Redis. Before adding replicas, provision Redis and share `REDIS_URL` across them. Never put credentials in the repository or image.
+
+Check the deployed URL in a signed-out browser. Monitor the host's credit balance, disk use and trial expiry. Continuous simulation writes even without spectators. A free trial does not guarantee uptime for a fixed interval.

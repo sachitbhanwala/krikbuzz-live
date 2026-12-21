@@ -18,3 +18,11 @@ RUN npm run build -w frontend
 FROM nginx:alpine AS web
 COPY infra/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=web-build /srv/frontend/out /usr/share/nginx/html
+
+# A single public origin for hosts that run one web service and a managed database.
+# Compose still targets the separate api and web stages above.
+FROM api AS production
+COPY --from=web-build /srv/frontend/out /srv/frontend/out
+ENV HOST=0.0.0.0 NODE_ENV=production
+EXPOSE 4080
+CMD ["node", "backend/dist/index.js"]

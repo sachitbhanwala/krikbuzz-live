@@ -5,3 +5,7 @@
 .git
 .env*
 work
+**/.env
+**/.env.*
+**/*.log
+**/*.tsbuildinfo
