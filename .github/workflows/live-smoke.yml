@@ -1,0 +1,38 @@
+name: Public match smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/live-smoke.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: krikbuzz-production-probe
+  cancel-in-progress: false
+
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TARGET: https://krikbuzz-live-production-d758b81b.up.railway.app
+      CLIENTS: '50'
+      BALLS: '10'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked probe dependencies
+        run: npm ci --ignore-scripts --workspace backend --include-workspace-root --no-audit --no-fund
+      - name: Check public API and WebSocket sequence and latency
+        run: |
+          curl --max-time 15 -fsS "$TARGET/api/health" | jq -e '. == {"status":"ok"}'
+          curl --max-time 15 -fsS "$TARGET/api/matches" | jq -e '.[0].id == "demo" and .[0].status == "live"'
+          npm run load

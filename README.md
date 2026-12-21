@@ -87,6 +87,8 @@ Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPI
 
 ## Verification
 
+The [public smoke test](https://github.com/sachitbhanwala/krikbuzz-live/actions/workflows/live-smoke.yml) runs on demand from GitHub Actions. It checks the public health and matches endpoints, verifies ordered replay while clients connect, then times the same ten live balls on 50 native WebSockets. It fails if any measured delivery takes a second or more. Network distance and clock synchronization affect these numbers.
+
 Use a separate database ending in `_test`. The integration suites write users, balls, chat and test rounds. Run them serially. They deliberately disable live model calls. The browser and cluster tests need the production build, and the browser test uses a locally installed Chrome.
 
 ```sh
