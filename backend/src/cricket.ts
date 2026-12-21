@@ -102,4 +102,4 @@ export function deliver(previous:State,forced?:Outcome){
  const delivery={round:state.round,innings:state.innings,over,ball,batter:bat.name,bowler:bowl.name,runs,extras,extraType,totalRuns,wicket,legal,score:c.score,wickets:c.wickets,legalBalls:c.legalBalls,runRate:rate(c.score,c.legalBalls)}
  return {state,delivery,overTotal,settle:complete||c.finished}
 }
-export type Delivery=ReturnType<typeof deliver>['delivery']
+export type Delivery=Omit<ReturnType<typeof deliver>['delivery'],'runs'|'extraType'>&{runs:number,extraType:string|null}
