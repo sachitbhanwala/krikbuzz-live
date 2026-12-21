@@ -33,6 +33,18 @@ export const asBall = (b: Ball, match?: Match): Event => ({
   type: 'ball',
   ...(match ? { match: snapshot(match) } : {}),
 })
+// All native subscribers share one serialized delivery. The complete batting
+// and bowling tables travel in ready, and in the UI's Socket.IO snapshots.
+const frames = new WeakMap<Event, string>()
+function frame(event: Event) {
+  const cached = frames.get(event)
+  if (cached) return cached
+  const data = event.type === 'ball' ? { ...event, match: undefined } : event
+  const encoded = JSON.stringify(data)
+  frames.set(event, encoded)
+  return encoded
+}
+
 type Peer = {
   backlog?: () => number
   last: number
@@ -93,7 +105,7 @@ export class Hub {
             since,
             (event) => {
               if (ws.bufferedAmount > 4 * 1024 * 1024) return ws.terminate()
-              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event))
+              if (ws.readyState === WebSocket.OPEN) ws.send(frame(event))
             },
             () => ws.terminate(),
             () => ws.bufferedAmount,

@@ -110,6 +110,11 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     await request(api + '/predictions', { ...input, over: 2 }, adminToken, 201)
     for (let i = 0; i < 6; i++) await tick(a.hub, true, 0)
     await until(() => client.seqs().length === 7)
+    const first = client.events.find((e) => e.type === 'ball')
+    assert.equal(first.extraType, 'Wd')
+    assert.equal(first.score, 1)
+    assert.ok(Buffer.byteLength(JSON.stringify(first)) < 1024, 'native ball should fit in one small frame')
+    assert.ok(client.events.find((e) => e.type === 'ready').match.state.current.bat.length)
     assert.deepEqual(
       client.seqs(),
       Array.from({ length: 7 }, (_, i) => start + i + 1),

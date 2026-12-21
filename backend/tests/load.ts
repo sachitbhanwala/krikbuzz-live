@@ -6,6 +6,11 @@ const samples = Number(process.env.BALLS ?? 5)
 const [{ seq }] = await (await fetch(origins[0] + '/api/matches')).json()
 const latencies: number[] = []
 const times = new Map<number, number[]>()
+// Replay during handshake also has to be contiguous. Measure a common
+// window of fresh deliveries once all clients have finished replaying.
+let ready = 0
+let highest = seq
+let start: number | undefined
 const clients = Array.from(
   { length: count },
   (_, i) =>
@@ -26,14 +31,20 @@ await Promise.all(
         ws.on('error', reject)
         ws.on('message', (data) => {
           const e = JSON.parse(data.toString())
-          if (e.type !== 'ball' || last >= seq + samples) return
+          if (e.type === 'ready') {
+            if (++ready === count) start = highest
+            return
+          }
+          if (e.type !== 'ball' || (start !== undefined && last >= start + samples)) return
           assert.equal(e.seq, ++last)
+          highest = Math.max(highest, last)
+          if (start === undefined || last <= start) return
           const time = Date.now()
           const list = times.get(last) ?? []
           list.push(time)
           times.set(last, list)
           latencies.push(time - Date.parse(e.createdAt))
-          if (last === seq + samples) resolve()
+          if (last === start + samples) resolve()
         })
       }),
   ),

@@ -1,5 +1,7 @@
 # Krikbuzz Live
 
+[Open the live demo](https://krikbuzz-live-production-d758b81b.up.railway.app) · [Check API health](https://krikbuzz-live-production-d758b81b.up.railway.app/api/health)
+
 Follow an always-running India vs Australia T20, predict the next over, chat and ask about the match. The simulator creates every delivery on the server. All rounds share the match ID `demo` and a continuous sequence.
 
 [Architecture and walkthrough](ARCHITECTURE.md) · [HTTP and WebSocket reference](API.md) · [Release checklist](RELEASE.md)
