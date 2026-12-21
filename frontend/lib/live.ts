@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Delivery, State } from '../../backend/src/cricket'
+import { points, type Delivery, type State } from '../../backend/src/cricket'
 
 export type WindowPick = { round: number; innings: number; over: number }
 export type Prediction = WindowPick & {
@@ -31,7 +31,7 @@ type Event =
   | ({ type: 'ball'; match?: Match } & Ball)
   | { type: 'ready'; match: Match }
   | { type: 'chat'; message: Message }
-  | { type: 'standings' }
+  | { type: 'standings'; settled?: WindowPick & { actual: number; finished: boolean } }
   | { type: 'commentary'; seq: number; commentary: string }
   | { type: 'summary'; summary: Summary }
 export const base = '/api/matches/demo'
@@ -70,6 +70,7 @@ export function useMatch() {
   const [alerts, setAlerts] = useState(false)
   const client = useQueryClient()
   const latest = useRef<Centre | null>(null)
+  const connectedBefore = useRef(false)
   useEffect(() => {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
     setAlerts(
@@ -82,6 +83,7 @@ export function useMatch() {
     let alive = true
     let socket: ReturnType<typeof io> | undefined
     let retry: ReturnType<typeof setTimeout>
+    let rankRefresh: ReturnType<typeof setTimeout> | undefined
     let lastAt = Date.now()
     function display(next: Centre) {
       latest.current = next
@@ -158,14 +160,20 @@ export function useMatch() {
         }
         if (e.type === 'ready') {
           ready = true
+          // The first ready enables the queries. Only reconnects need to recover missed changes.
+          const reconnecting = connectedBefore.current
+          if (reconnecting) {
+            for (const k of ['messages', 'ranks', 'picks', 'user']) invalidate(k)
+          }
+          connectedBefore.current = true
           setStatus('Live')
           display({
             match: e.match,
             balls: balls.filter((b) => b.round === e.match.state.round),
             summary,
           })
-          for (const k of ['messages', 'ranks', 'picks', 'user']) invalidate(k)
           // Recover commentary and innings summaries that landed during the disconnect.
+          if (!reconnecting && !cached && initial.match.seq === last) return
           void api<Centre>(base)
             .then((fresh) => {
               if (!alive || fresh.match.seq < latest.current!.match.seq) return
@@ -212,8 +220,34 @@ export function useMatch() {
               .slice(-60),
           )
         } else if (e.type === 'standings') {
-          invalidate('ranks')
-          invalidate('picks')
+          // Don't let an older response overwrite the change. Batch bursts of new entrants
+          // and refetch only if the board is still visible and stale.
+          const queryKey = ['ranks']
+          void client.cancelQueries({ queryKey })
+          void client.invalidateQueries({ queryKey, refetchType: 'none' })
+          rankRefresh ??= setTimeout(() => {
+            rankRefresh = undefined
+            void client.refetchQueries(
+              { queryKey, type: 'active', stale: true },
+              { cancelRefetch: false },
+            )
+          }, 250)
+          const result = e.settled
+          if (!result) return
+          client.setQueriesData<Prediction[]>({ queryKey: ['picks'] }, (picks) =>
+            picks?.map((p) => {
+              if (
+                p.void ||
+                p.points !== null ||
+                p.round !== result.round ||
+                p.innings !== result.innings
+              )
+                return p
+              if (p.over === result.over)
+                return { ...p, actual: result.actual, points: points(p.bucket, result.actual) }
+              return result.finished && p.over > result.over ? { ...p, void: true } : p
+            }),
+          )
         }
       })
     }
@@ -221,6 +255,7 @@ export function useMatch() {
     return () => {
       alive = false
       clearTimeout(retry)
+      clearTimeout(rankRefresh)
       clearInterval(watchdog)
       socket?.removeAllListeners()
       socket?.disconnect()
@@ -265,9 +300,10 @@ export function useMatch() {
   }
   return { centre, status, retry: () => setAttempt((v) => v + 1), alerts, toggle }
 }
-export function useFan() {
+export function useFan(live: boolean, showRanks: boolean) {
   const query = useQuery({
     queryKey: ['user'],
+    enabled: live,
     queryFn: async () => {
       const res = await fetch('/api/auth/me')
       if (res.status === 401) return null
@@ -279,10 +315,19 @@ export function useFan() {
   const history = useQuery({
     queryKey: ['picks', user?.id],
     queryFn: () => api<Prediction[]>(base + '/predictions'),
-    enabled: !!user,
+    enabled: live && !!user,
   })
-  const board = useQuery({ queryKey: ['ranks'], queryFn: () => api<Rank[]>(base + '/leaderboard') })
-  const messages = useQuery({ queryKey: ['messages'], queryFn: () => api<Message[]>(base + '/chat') })
+  const board = useQuery({
+    queryKey: ['ranks'],
+    queryFn: () => api<Rank[]>(base + '/leaderboard'),
+    enabled: live && showRanks,
+    staleTime: Infinity,
+  })
+  const messages = useQuery({
+    queryKey: ['messages'],
+    queryFn: () => api<Message[]>(base + '/chat'),
+    enabled: live,
+  })
   return { user, history, board, messages }
 }
 export type Fan = ReturnType<typeof useFan>

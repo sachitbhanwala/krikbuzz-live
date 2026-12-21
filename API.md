@@ -65,7 +65,7 @@ For an initial visit, load the current snapshot first and start the socket at it
 | ball | Includes seq, matchId, round, innings, over, ball, batter, bowler, runs, extras, extraType, legal, totalRuns, wicket, score, wickets, legalBalls, runRate, commentary, ai and createdAt. The native stream sends a compact delivery. Live Socket.IO frames for the UI additionally include the full match snapshot. |
 | ready | Replay is complete through the attached match snapshot. A reconnect may receive this before newer buffered deliveries. |
 | commentary | Validated replacement line keyed by seq. Does not advance the ball cursor. |
-| standings | Refresh rankings and signed-in history. |
+| standings | A new fan joined the board or picks were scored or voided. In the latter case, `settled` contains `{round, innings, over, actual, finished}` for updating cached picks. |
 | chat | Newly accepted message. De-duplicate by message ID. |
 | summary | Completed innings with three highlights. |
 | reset | Cursor was ahead of this database, for example after a restore. Clear local score history and accept replay from zero. |

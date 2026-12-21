@@ -113,17 +113,32 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     const first = client.events.find((e) => e.type === 'ball')
     assert.equal(first.extraType, 'Wd')
     assert.equal(first.score, 1)
-    assert.ok(Buffer.byteLength(JSON.stringify(first)) < 1024, 'native ball should fit in one small frame')
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(first)) < 1024,
+      'native ball should fit in one small frame',
+    )
     assert.ok(client.events.find((e) => e.type === 'ready').match.state.current.bat.length)
     assert.deepEqual(
       client.seqs(),
       Array.from({ length: 7 }, (_, i) => start + i + 1),
     )
-    assert.ok(client.events.some((e) => e.type === 'standings'))
+    const changes = () => client.events.filter((e) => e.type === 'standings')
+    await until(() => changes().some((e) => e.settled))
+    assert.equal(changes().length, 3, 'two new entrants and one scored over')
+    assert.deepEqual(changes().find((e) => e.settled).settled, {
+      round,
+      innings: 1,
+      over: 1,
+      actual: 1,
+      finished: false,
+    })
+    await request(api + '/predictions', { ...input, over: 2 }, token, 201)
+    await wait(100)
+    assert.equal(changes().length, 3, 'a returning fan with a new pending pick does not change ranks')
     const leader = (await request(api + '/leaderboard')).find((p: any) => p.userId === users[0])
     assert.equal(leader.points, 10)
     assert.equal(leader.accuracy, 100)
-    assert.equal((await request(api + '/predictions', undefined, token))[0].actual, 1)
+    assert.equal((await request(api + '/predictions', undefined, token))[1].actual, 1)
   })
   await t.test('grounded Q&A, refusal, moderation and concurrent rolling chat quota', async () => {
     const ask = async (question: string) => (await request(api + '/ask', { question })).answer

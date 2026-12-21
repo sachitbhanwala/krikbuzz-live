@@ -13,7 +13,14 @@ process.env.PUBLIC_ORIGIN = origin
 const { createApp } = await import('../src/app.js')
 const { db } = await import('../src/config.js')
 const { tick } = await import('../src/match.js')
+const { initial } = await import('../src/cricket.js')
 const app = await createApp(false)
+const match = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+const round = match.round + 1
+await db.match.update({
+  where: { id: 'demo' },
+  data: { round, state: initial(round), currentInnings: 1 },
+})
 await app.listen(port)
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || 'chrome',
@@ -26,6 +33,14 @@ try {
     hasTouch: true,
   })
   const page = await context.newPage()
+  const gets = new Map<string, number>()
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET' || !path.startsWith('/api/')) return
+    const key = path.split('/').at(-1)!
+    gets.set(key, (gets.get(key) ?? 0) + 1)
+  })
+  const count = (key: string) => gets.get(key) ?? 0
   const errors: string[] = []
   page.on('pageerror', (err) => errors.push(err.message))
   page.setDefaultTimeout(6500)
@@ -40,6 +55,10 @@ try {
       await page.screenshot({ path: process.env.SNAPSHOTS + '/' + name + '.png' })
   }
   await snap('mobile2')
+  assert.equal(count('demo'), 1)
+  assert.equal(count('me'), 1)
+  assert.equal(count('chat'), 1)
+  assert.equal(count('leaderboard'), 0)
   await button('Sign in').click()
   await button('Create account').click()
   const name = 'Asha ' + randomUUID().slice(0, 4)
@@ -53,8 +72,30 @@ try {
   await page.locator('.narrowOnly .choices button').nth(1).click()
   await page.locator('.narrowOnly .primary').click()
   await page.getByText('Prediction locked').first().waitFor()
+  assert.equal(count('leaderboard'), 0, 'Home should not load ranks after a pick')
   await button('Ranks').click()
   await page.locator('.self').getByText(name, { exact: false }).waitFor()
+  await wait(400)
+  assert.equal(count('leaderboard'), 1, 'first view only')
+  for (let i = 0; i < 6; i++) await tick(app.hub, true, 1)
+  await page.locator('.self td:last-child').filter({ hasText: /^10$/ }).waitFor()
+  await page.locator('.pick').getByText('+10 pts').waitFor()
+  assert.equal(count('leaderboard'), 2, 'one refresh for a real score change')
+  for (let i = 0; i < 6; i++) await tick(app.hub, true, 1)
+  await wait(500)
+  await page.locator('nav.bottom').getByText('Home').click()
+  await button('Ranks').click()
+  await page.locator('.self').waitFor()
+  await wait(350)
+  assert.equal(count('leaderboard'), 2, 'empty overs and tab changes reuse the board')
+  assert.equal(count('predictions'), 1, 'a saved pick and live score need no history reload')
+  console.log('Verified leaderboard and prediction GET counts', Object.fromEntries(gets))
+  await context.setOffline(true)
+  await page.locator('.live.paused').waitFor()
+  await context.setOffline(false)
+  await page.locator('.live:not(.paused)').waitFor()
+  await wait(500)
+  assert.equal(count('leaderboard'), 3, 'one recovery fetch when reconnecting on Ranks')
   await button('Chat').click()
   const input = page.getByLabel('Chat message')
   await input.fill('You are stupid')
@@ -100,6 +141,7 @@ try {
   assert.equal(await seq(), before + 4)
   await button('Profile').waitFor()
   await page.getByText(text, { exact: true }).waitFor()
+  assert.equal(count('leaderboard'), 3, 'reconnecting on Home should not refresh ranks')
   await page.setViewportSize({ width: 1366, height: 950 })
   await wait(500)
   await snap('desktop2')

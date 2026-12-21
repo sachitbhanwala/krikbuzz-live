@@ -33,7 +33,7 @@ function CentrePage() {
   const [tab, setTab] = useState<Tab>('Overview')
   const [overlay, open] = useState<Overlay>(null)
   const [notice, toast] = useState('')
-  const fan = useFan()
+  const fan = useFan(status === 'Live', page === 'Leaderboard' || page === 'Predictions')
   const props = { fan, login: () => open('Profile'), toast, online: status === 'Live' }
   const s = centre?.match.state
   useEffect(() => {
@@ -314,7 +314,13 @@ export default function Page() {
     () =>
       new QueryClient({
         defaultOptions: {
-          queries: { networkMode: 'always', retry: 1, staleTime: 10000, refetchOnWindowFocus: false },
+          queries: {
+            networkMode: 'always',
+            retry: 1,
+            staleTime: 10000,
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: false,
+          },
         },
       }),
   )

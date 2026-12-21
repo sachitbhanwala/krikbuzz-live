@@ -140,8 +140,8 @@ export async function createApp(automatic = true) {
   })
   router.post('/predictions', async (req, res) => {
     const user = await currentUser(req)
-    const pick = await match.predict(user.id, predictions.parse(req.body))
-    hub.publish({ type: 'standings', matchId: 'demo' })
+    const { pick, joined } = await match.predict(user.id, predictions.parse(req.body))
+    if (joined) hub.publish({ type: 'standings', matchId: 'demo' })
     res.status(201).json(pick)
   })
   router.get('/leaderboard', async (_, res) => {

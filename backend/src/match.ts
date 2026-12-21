@@ -42,8 +42,9 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome) {
       where,
       data: { seq, state, lastAt: now, currentInnings: innings, round },
     })
+    let standingsChanged = false
     if (settle) {
-      await Promise.all(
+      const results = await Promise.all(
         buckets.map((bucket) =>
           tx.prediction.updateMany({
             where: { matchId, round, innings, over, bucket, points: null, void: false },
@@ -51,20 +52,30 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome) {
           }),
         ),
       )
+      standingsChanged = results.some(({ count }) => count > 0)
     }
-    if (state.current.finished)
-      await tx.prediction.updateMany({
-        where: { matchId, round, innings, over: { gt: over }, points: null },
+    if (state.current.finished) {
+      const voided = await tx.prediction.updateMany({
+        where: { matchId, round, innings, over: { gt: over }, points: null, void: false },
         data: { void: true },
       })
-    return { ball, updated, delivery, state, settle }
+      standingsChanged ||= voided.count > 0
+    }
+    return { ball, updated, delivery, state, standingsChanged, overTotal }
   })
   if (!committed) return
-  const { ball, updated, delivery, state, settle } = committed
+  const { ball, updated, delivery, state, standingsChanged, overTotal } = committed
   const event = asBall(ball, updated)
   hub.publish(event)
   if (ball.wicket) void notifyWicket(ball).catch(report)
-  if (settle) hub.publish({ type: 'standings', matchId })
+  if (standingsChanged) {
+    const { round, innings, over } = delivery
+    hub.publish({
+      type: 'standings',
+      matchId,
+      settled: { round, innings, over, actual: overTotal, finished: state.current.finished },
+    })
+  }
   void commentary(delivery)
     .then(async (text) => {
       if (!text) return
@@ -129,7 +140,13 @@ export async function predict(
       (input.round !== undefined && input.round !== next.round)
     )
       throw new HttpError(409, 'That over is locked. Pick the new over.')
-    return tx.prediction.create({ data: { userId, matchId, ...next, bucket: input.bucket } })
+    // Pending picks affect the board only when a fan joins it for the first time.
+    const existing = await tx.prediction.findFirst({
+      where: { matchId, userId, void: false },
+      select: { id: true },
+    })
+    const pick = await tx.prediction.create({ data: { userId, matchId, ...next, bucket: input.bucket } })
+    return { pick, joined: !existing }
   })
 }
 export function history(userId: string) {
