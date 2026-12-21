@@ -5,15 +5,33 @@ import { z } from 'zod'
 
 // Limit the model to composition and classification. Response text is never authoritative.
 let backoffUntil = 0
-async function generate(task: string, data: unknown, timeout = 2200): Promise<unknown> {
-  if (!env.GEMINI_API_KEY || Date.now() < backoffUntil) return
+// Fans often ask the same question on the same delivery. Share only an identical
+// in-flight model request, including its exact grounded choices and timeout.
+const generating = new Map<string, Promise<unknown>>()
+function generate(task: string, data: unknown, timeout = 2200): Promise<unknown> {
+  if (!env.GEMINI_API_KEY || Date.now() < backoffUntil) return Promise.resolve(undefined)
+  const key = JSON.stringify([task, data, timeout])
+  const existing = generating.get(key)
+  if (existing) return existing
+  const pending = requestModel(task, data, timeout, env.GEMINI_API_KEY).finally(() =>
+    generating.delete(key),
+  )
+  generating.set(key, pending)
+  return pending
+}
+async function requestModel(
+  task: string,
+  data: unknown,
+  timeout: number,
+  apiKey: string,
+): Promise<unknown> {
   try {
     const res = await fetch(
       env.GEMINI_BASE_URL + '/models/' + encodeURIComponent(env.GEMINI_MODEL) + ':generateContent',
       {
         method: 'POST',
         signal: AbortSignal.timeout(timeout),
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           systemInstruction: {
             parts: [

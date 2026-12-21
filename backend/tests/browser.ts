@@ -34,17 +34,31 @@ try {
   })
   const page = await context.newPage()
   const gets = new Map<string, number>()
+  const posts = new Map<string, number>()
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname
-    if (request.method() !== 'GET' || !path.startsWith('/api/')) return
+    if (!path.startsWith('/api/')) return
     const key = path.split('/').at(-1)!
-    gets.set(key, (gets.get(key) ?? 0) + 1)
+    const counts = request.method() === 'GET' ? gets : posts
+    counts.set(key, (counts.get(key) ?? 0) + 1)
   })
   const count = (key: string) => gets.get(key) ?? 0
   const errors: string[] = []
   page.on('pageerror', (err) => errors.push(err.message))
   page.setDefaultTimeout(6500)
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
+  const seq = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('krikbuzz.score.v1')!).match.seq as number)
+  // Put a complete over between the HTTP snapshot and the socket handshake.
+  await page.route(
+    '**/api/matches/demo',
+    async (route) => {
+      const response = await route.fetch()
+      for (let i = 0; i < 6; i++) await tick(app.hub, true, 1)
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
   await page.goto(origin)
   await page.locator('.live:not(.paused)').waitFor()
   await page.evaluate(() => document.fonts.ready)
@@ -56,9 +70,18 @@ try {
   }
   await snap('mobile2')
   assert.equal(count('demo'), 1)
-  assert.equal(count('me'), 1)
-  assert.equal(count('chat'), 1)
+  assert.equal(await seq(), match.seq + 6, 'replay bridges the startup gap')
+  assert.equal(count('me'), 0, 'guests require no authenticated profile request')
+  assert.equal(count('chat'), 0, 'mobile chat history waits for the panel')
   assert.equal(count('leaderboard'), 0)
+  await context.grantPermissions(['notifications'], { origin })
+  await button('Wicket alerts').click()
+  await button('Enable wicket alerts').click()
+  await page.getByText('Alerts enabled while connected').waitFor()
+  assert.equal(count('alerts'), 0, 'a guest uses foreground notifications only')
+  await button('Wicket alerts').click()
+  await button('Turn off alerts').click()
+  await page.getByText('Alerts off').waitFor()
   await button('Sign in').click()
   await button('Create account').click()
   const name = 'Asha ' + randomUUID().slice(0, 4)
@@ -70,6 +93,14 @@ try {
   await page.locator('.account .primary').click()
   await button('Profile').waitFor()
   await page.locator('.narrowOnly .choices button').nth(1).click()
+  await page.route(
+    '**/api/matches/demo/predictions',
+    (route) => route.fulfill({ status: 429, json: { error: 'Slow down' } }),
+    { times: 1 },
+  )
+  await page.locator('.narrowOnly .primary').click()
+  await page.getByText('Slow down').waitFor()
+  assert.equal(count('predictions'), 0, 'a rejected write should not reload history')
   await page.locator('.narrowOnly .primary').click()
   await page.getByText('Prediction locked').first().waitFor()
   assert.equal(count('leaderboard'), 0, 'Home should not load ranks after a pick')
@@ -88,15 +119,23 @@ try {
   await page.locator('.self').waitFor()
   await wait(350)
   assert.equal(count('leaderboard'), 2, 'empty overs and tab changes reuse the board')
-  assert.equal(count('predictions'), 1, 'a saved pick and live score need no history reload')
+  assert.equal(count('predictions'), 0, 'signup starts empty and live scoring updates the saved pick')
+  assert.equal(posts.get('predictions'), 2, 'one rejected write and one explicit retry')
   console.log('Verified leaderboard and prediction GET counts', Object.fromEntries(gets))
   await context.setOffline(true)
   await page.locator('.live.paused').waitFor()
   await context.setOffline(false)
   await page.locator('.live:not(.paused)').waitFor()
   await wait(500)
-  assert.equal(count('leaderboard'), 3, 'one recovery fetch when reconnecting on Ranks')
-  await button('Chat').click()
+  assert.equal(count('leaderboard'), 2, 'unchanged ranks survive a reconnect')
+  assert.equal(count('demo'), 1)
+  assert.equal(count('me'), 0)
+  assert.equal(count('chat'), 0)
+  assert.equal(count('predictions'), 0, 'unchanged private history survives a reconnect')
+  await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith('/chat') && res.request().method() === 'GET'),
+    button('Chat').click(),
+  ])
   const input = page.getByLabel('Chat message')
   await input.fill('You are stupid')
   await button('Send message').click()
@@ -105,10 +144,59 @@ try {
   await input.fill(text)
   await button('Send message').click()
   await page.getByText(text, { exact: true }).waitFor()
+  assert.equal(posts.get('chat'), 2, 'one blocked and one successful chat submission')
+  assert.equal(count('chat'), 1)
+  const fan = await db.user.findUniqueOrThrow({ where: { email } })
+  const last = await seq()
+  const missed = 'Offline chat ' + name
+  await context.setOffline(true)
+  await page.locator('.live.paused').waitFor()
+  await db.chatMessage.create({ data: { matchId: 'demo', userId: fan.id, text: missed } })
+  // Simulate a pick submitted on a second device, then settled during the outage.
+  await db.prediction.create({
+    data: { userId: fan.id, matchId: 'demo', round, innings: 1, over: 4, bucket: '6-10' },
+  })
+  for (let i = 0; i < 6; i++) await tick(app.hub, true, 1)
+  await db.ball.update({
+    where: { matchId_seq: { matchId: 'demo', seq: last } },
+    data: { ai: true, commentary: 'Recovered commentary' },
+  })
+  await context.setOffline(false)
+  await page.locator('.live:not(.paused)').waitFor()
+  await page.getByText(missed, { exact: true }).waitFor()
+  assert.equal(
+    await page.evaluate(
+      (id) =>
+        JSON.parse(localStorage.getItem('krikbuzz.score.v1')!).balls.find(
+          (b: { seq: number }) => b.seq === id,
+        ).commentary,
+      last,
+    ),
+    'Recovered commentary',
+  )
+  assert.equal(count('chat'), 1, 'recover only missing messages via the socket')
+  assert.equal(count('demo'), 1, 'commentary patch did not reload the match')
+  assert.equal(count('leaderboard'), 2, 'missed changes should not refresh a hidden board')
+  await button('Ranks').click()
+  await page.locator('.self td:last-child').filter({ hasText: /^20$/ }).waitFor()
+  await page.locator('.pick').getByText('+10 pts').nth(1).waitFor()
+  assert.equal(count('leaderboard'), 3, 'catch up exactly once when shown')
+  assert.equal(count('predictions'), 1, 'recover a missed pick once')
   await button('Ask').click()
   await button('Who is the top scorer?').click()
   await page.locator('.thread>div>div').waitFor()
   console.log('Answer:', await page.locator('.thread').innerText())
+  await button('Who is the top scorer?').click()
+  await page.locator('.thread>div>div').nth(1).waitFor()
+  assert.equal(posts.get('ask'), 1, 'reuse the result on the same ball')
+  await tick(app.hub, true, 4)
+  await page.waitForFunction(
+    (before) => JSON.parse(localStorage.getItem('krikbuzz.score.v1')!).match.seq > before,
+    last + 6,
+  )
+  await button('Who is the top scorer?').click()
+  await page.locator('.thread>div>div').nth(2).waitFor()
+  assert.equal(posts.get('ask'), 2, 'refresh answers after a delivery')
   await page.keyboard.press('Escape')
   await page.locator('nav.bottom').getByText('Home').click()
   for (const t of ['Scorecard', 'Commentary', 'Stats', 'Overview']) {
@@ -126,22 +214,31 @@ try {
   await page.getByLabel('Password').fill(password)
   await page.locator('.account .primary').click()
   await button('Profile').waitFor()
+  assert.equal(count('me'), 0, 'the login response includes the profile')
+  assert.equal(posts.get('login'), 1)
+  assert.equal(posts.get('signup'), 1)
+  assert.equal(posts.get('logout'), 1)
   await page.setViewportSize({ width: 320, height: 640 })
   await wait(300)
   await snap('small')
   await context.setOffline(true)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.locator('.live.paused').waitFor()
-  const seq = () =>
-    page.evaluate(() => JSON.parse(localStorage.getItem('krikbuzz.score.v1')!).match.seq as number)
   const before = await seq()
   for (let i = 0; i < 4; i++) await tick(app.hub, true, 2)
   await context.setOffline(false)
   await page.locator('.live:not(.paused)').waitFor()
   assert.equal(await seq(), before + 4)
   await button('Profile').waitFor()
+  await button('Chat').click()
   await page.getByText(text, { exact: true }).waitFor()
+  assert.equal(count('demo'), 1, 'the saved public score resumes without a full match download')
+  assert.equal(count('me'), 1, 'one profile lookup for a restored signed-in page')
+  assert.equal(count('chat'), 2, 'one chat load per page when opened')
+  assert.equal(count('predictions'), 3, 'one catch-up, one login, one signed-in reload')
+  console.log('Verified request counts', Object.fromEntries(gets), Object.fromEntries(posts))
   assert.equal(count('leaderboard'), 3, 'reconnecting on Home should not refresh ranks')
+  await page.locator('nav.bottom').getByText('Home').click()
   await page.setViewportSize({ width: 1366, height: 950 })
   await wait(500)
   await snap('desktop2')

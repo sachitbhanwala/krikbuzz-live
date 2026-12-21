@@ -17,7 +17,7 @@ import {
   WifiOff,
   ArrowRight,
 } from 'lucide-react'
-import { useFan, useMatch, errorText } from '../lib/live'
+import { ApiError, useFan, useMatch, errorText } from '../lib/live'
 import { Avatar, Button, Logo, Modal } from '../components/ui'
 import { Commentary, Hero, ScoreTable, Stats } from '../components/score'
 import { Account, Ask, Chat, HistoryList, Predict, Ranks } from '../components/fans'
@@ -33,6 +33,7 @@ function CentrePage() {
   const [tab, setTab] = useState<Tab>('Overview')
   const [overlay, open] = useState<Overlay>(null)
   const [notice, toast] = useState('')
+  const [updatingAlerts, setUpdatingAlerts] = useState(false)
   const fan = useFan(status === 'Live', page === 'Leaderboard' || page === 'Predictions')
   const props = { fan, login: () => open('Profile'), toast, online: status === 'Live' }
   const s = centre?.match.state
@@ -263,7 +264,7 @@ function CentrePage() {
               }}
             />
           )}
-          {overlay === 'Ask the match' && <Ask online={props.online} />}
+          {overlay === 'Ask the match' && <Ask online={props.online} seq={centre?.match.seq} />}
           {overlay === 'Live matches' && (
             <button
               className="fixture row justify-between"
@@ -286,14 +287,18 @@ function CentrePage() {
                 background alerts when Web Push is available.
               </p>
               <Button
-                onClick={() =>
+                disabled={updatingAlerts || !props.online}
+                onClick={() => {
+                  if (updatingAlerts) return
+                  setUpdatingAlerts(true)
                   toggle()
                     .then((msg) => {
                       toast(msg)
                       open(null)
                     })
                     .catch((e) => toast(errorText(e)))
-                }
+                    .finally(() => setUpdatingAlerts(false))
+                }}
               >
                 {alerts ? 'Turn off alerts' : 'Enable wicket alerts'}
               </Button>
@@ -316,7 +321,8 @@ export default function Page() {
         defaultOptions: {
           queries: {
             networkMode: 'always',
-            retry: 1,
+            retry: (attempt, error) =>
+              attempt < 1 && (!(error instanceof ApiError) || error.status >= 500),
             staleTime: 10000,
             refetchOnWindowFocus: false,
             refetchOnReconnect: false,

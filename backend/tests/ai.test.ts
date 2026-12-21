@@ -7,6 +7,23 @@ process.env.GEMINI_API_KEY = 'test-only-stub'
 const { facts, answer, commentary, line, abusive, highlights } = await import('../src/ai.js')
 const { delivery, state } = deliver(initial(), 4)
 const recorded = facts(state, delivery, null)
+test('identical simultaneous model calls share work, then expire', async (t) => {
+  const model = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }),
+  )
+  const question = 'Who is the top scorer?'
+  const next = deliver(state, 4)
+  const results = await Promise.all([
+    answer(question, recorded),
+    answer(question, recorded),
+    answer(question, facts(next.state, next.delivery, null)),
+  ])
+  assert.equal(model.mock.callCount(), 2)
+  assert.equal(results[0], results[1])
+  assert.notEqual(results[0], results[2])
+  await answer(question, recorded)
+  assert.equal(model.mock.callCount(), 3)
+})
 test('model response validation and offline behavior', async (t) => {
   let response: unknown = {}
   const sent: unknown[] = []

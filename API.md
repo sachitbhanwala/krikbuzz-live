@@ -60,6 +60,8 @@ socket.onmessage = ({ data }) => {
 
 For an initial visit, load the current snapshot first and start the socket at its sequence to avoid replaying historical rounds. Reconnect from the last **applied** sequence.
 
+The web app also opts into Socket.IO recovery with `sync=1`. It sends the earliest ball that still has fallback commentary as `pending`, the last chat ID as `chatSince` after loading chat, and `history=1` when it has cached picks. The first `ready.sync` on that connection includes the latest recap, updated lines, up to 60 newer messages and a ranking version. The verified session cookie identifies the viewer. Only that socket receives the viewer ID and, when requested, the latest pick ID. Regular HTTP authorization still applies to profile and prediction data.
+
 | Event | Meaning |
 | --- | --- |
 | ball | Includes seq, matchId, round, innings, over, ball, batter, bowler, runs, extras, extraType, legal, totalRuns, wicket, score, wickets, legalBalls, runRate, commentary, ai and createdAt. The native stream sends a compact delivery. Live Socket.IO frames for the UI additionally include the full match snapshot. |

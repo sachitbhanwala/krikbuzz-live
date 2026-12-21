@@ -39,19 +39,24 @@ function issue(res: Response, user: { id: string; name: string; email: string; r
   res.cookie('kb', token, { ...cookie, maxAge: 7 * 86400000 }).json({ token, user })
 }
 
-export async function currentUser(req: Request, admin = false) {
-  const header = req.get('Authorization')
+export function sessionSubject(cookie?: string, header?: string) {
   const token = header
     ? header.match(/^Bearer (\S+)$/i)?.[1]
-    : req.headers.cookie?.match(/(?:^|;\s*)kb=([^;]+)/)?.[1]
-  let id
+    : cookie?.match(/(?:^|;\s*)kb=([^;]+)/)?.[1]
+  if (!token) return null
   try {
-    const payload = jwt.verify(token || '', env.JWT_SECRET, {
+    const payload = jwt.verify(token, env.JWT_SECRET, {
       issuer: 'krikbuzz',
       algorithms: ['HS256'],
     })
-    if (typeof payload !== 'string') id = payload.sub
-  } catch {}
+    return typeof payload !== 'string' && typeof payload.sub === 'string' ? payload.sub : null
+  } catch {
+    return null
+  }
+}
+
+export async function currentUser(req: Request, admin = false) {
+  const id = sessionSubject(req.headers.cookie, req.get('Authorization'))
   if (!id) throw new HttpError(401, 'Sign in to continue.')
   const user = await db.user.findUnique({ where: { id }, select: publicUser })
   if (!user) throw new HttpError(401, 'Please sign in again.')

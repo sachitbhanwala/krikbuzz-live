@@ -7,6 +7,7 @@ import { Redis } from 'ioredis'
 import type { Ball, Match } from '@prisma/client'
 import { db, env, report, HttpError } from './config.js'
 import { windowFor, type State } from './cricket.js'
+import { sessionSubject } from './auth.js'
 
 export function snapshot(m: Match) {
   const state = m.state as unknown as State
@@ -46,16 +47,63 @@ function frame(event: Event) {
 }
 
 type Peer = {
+  resume?: (head: Match) => Promise<object>
   backlog?: () => number
   last: number
   send: (event: Event) => void
   close: () => void
   pending: Event[] | null
 }
+// A browser only needs patches for already cached balls. Replayed balls already
+// carry their latest commentary. Never publish session information to other peers.
+type ResumeOptions = {
+  since: number
+  pending: number
+  chatSince?: number
+  history: boolean
+  cookie?: string
+}
+async function browserResume(
+  head: Match,
+  { since, pending, chatSince, history, cookie }: ResumeOptions,
+) {
+  const viewer = sessionSubject(cookie)
+  const [summary, commentary, messages, latestPick] = await Promise.all([
+    db.summary.findFirst({
+      where: { matchId: head.id },
+      orderBy: { id: 'desc' },
+      select: { round: true, innings: true, highlights: true },
+    }),
+    pending && pending <= since && since <= head.seq
+      ? db.ball.findMany({
+          where: { matchId: head.id, round: head.round, ai: true, seq: { gte: pending, lte: since } },
+          select: { seq: true, commentary: true },
+        })
+      : [],
+    chatSince === undefined
+      ? []
+      : db.chatMessage.findMany({
+          where: { matchId: head.id, id: { gt: chatSince } },
+          include: { user: { select: { id: true, name: true } } },
+          orderBy: { id: 'desc' },
+          take: 60,
+        }),
+    viewer && history
+      ? db.prediction.findFirst({
+          where: { matchId: head.id, userId: viewer },
+          orderBy: { id: 'desc' },
+          select: { id: true },
+        })
+      : null,
+  ])
+  return { summary, commentary, messages, viewer, lastPick: latestPick?.id ?? 0 }
+}
 const channel = 'krikbuzz:' + new URL(env.DATABASE_URL).pathname
 export class Hub {
   private peers = new Set<Peer>()
   private source = randomUUID()
+  // A different instance or a restart must also invalidate the cached table.
+  private rankVersion = randomUUID()
   private pub?: Redis
   private sub?: Redis
   private io: Server
@@ -72,13 +120,29 @@ export class Hub {
       allowRequest: (req, cb) => cb(null, allowed(req.headers.origin)),
     })
     this.io.on('connection', (socket) => {
-      const { matchId, since } = socket.handshake.query
+      const { matchId, since, sync, pending, chatSince, history } = socket.handshake.query
       if (matchId !== 'demo') return void socket.disconnect()
       try {
+        const last = cursor(since)
+        const firstPending = cursor(pending)
+        const chatCursor = chatSince === undefined ? undefined : cursor(chatSince)
         const peer = this.attach(
-          cursor(since),
+          last,
           (event) => socket.emit('event', event),
           () => socket.disconnect(true),
+          undefined,
+          sync === '1'
+            ? async (head) => ({
+                rankVersion: this.rankVersion,
+                ...(await browserResume(head, {
+                  since: last,
+                  pending: firstPending,
+                  chatSince: chatCursor,
+                  history: history === '1',
+                  cookie: socket.handshake.headers.cookie,
+                })),
+              })
+            : undefined,
         )
         socket.on('disconnect', () => this.peers.delete(peer))
       } catch {
@@ -130,6 +194,9 @@ export class Hub {
     const options = { maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: true }
     this.pub = new Redis(env.REDIS_URL, options)
     this.sub = this.pub.duplicate()
+    this.sub.on('close', () => {
+      this.rankVersion = randomUUID()
+    })
     for (const c of [this.pub, this.sub]) c.on('error', report)
     this.sub.on('message', (_, data) => {
       try {
@@ -142,8 +209,14 @@ export class Hub {
     await Promise.all([this.pub.connect(), this.sub.connect()])
     await this.sub.subscribe(channel)
   }
-  private attach(last: number, send: Peer['send'], close: Peer['close'], backlog?: () => number) {
-    const peer: Peer = { last, send, close, backlog, pending: [] }
+  private attach(
+    last: number,
+    send: Peer['send'],
+    close: Peer['close'],
+    backlog?: () => number,
+    resume?: Peer['resume'],
+  ) {
+    const peer: Peer = { last, send, close, backlog, pending: [], resume }
     this.peers.add(peer)
     this.replay(peer).catch((err) => {
       report(err)
@@ -173,7 +246,10 @@ export class Hub {
       }
     }
     if (!this.peers.has(p)) return
-    p.send({ type: 'ready', matchId: 'demo', match: snapshot(head) })
+    const sync = await p.resume?.(head)
+    p.resume = undefined
+    if (!this.peers.has(p)) return
+    p.send({ type: 'ready', matchId: 'demo', match: snapshot(head), sync })
     const queued = p.pending!
     p.pending = null
     for (const event of queued) this.dispatch(p, event)
@@ -200,6 +276,10 @@ export class Hub {
   }
   private local(event: Event) {
     if (event.matchId !== 'demo') return
+    if (event.type === 'standings') {
+      this.rankVersion = randomUUID()
+      event = { ...event, rankVersion: this.rankVersion }
+    }
     for (const peer of this.peers) this.dispatch(peer, event)
   }
   private async checkHead() {
