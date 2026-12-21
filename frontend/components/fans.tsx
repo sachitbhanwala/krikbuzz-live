@@ -1,0 +1,529 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  ArrowRight,
+  Check,
+  LockKeyhole,
+  MessageCircle,
+  Mic,
+  Send,
+  SendHorizontal,
+  Sparkles,
+  Target,
+  Trophy,
+  History,
+  CircleHelp,
+  LogOut,
+} from 'lucide-react'
+import { buckets } from '../../backend/src/cricket'
+import {
+  api,
+  base,
+  errorText,
+  type WindowPick,
+  type Fan,
+  type User,
+  type Message,
+  type Prediction,
+} from '../lib/live'
+import { Avatar, Button } from './ui'
+type Props = { fan: Fan; login: () => void; toast: (msg: string) => void; online: boolean }
+export function Predict({ next, fan, login, toast, online }: Props & { next: WindowPick }) {
+  const [selected, set] = useState('')
+  const [info, help] = useState(false)
+  const [busy, working] = useState(false)
+  const [error, fail] = useState('')
+  const client = useQueryClient()
+  const mine = fan.history.data?.find(
+    (p) => p.round === next.round && p.innings === next.innings && p.over === next.over,
+  )
+  const label = mine?.bucket || selected
+  async function submit() {
+    if (!fan.user) return login()
+    if (!selected) return fail('Choose a run range first.')
+    working(true)
+    fail('')
+    try {
+      const saved = await api<Prediction>(base + '/predictions', { ...next, bucket: selected })
+      client.setQueryData<Prediction[]>(['picks', fan.user.id], (old = []) => [
+        saved,
+        ...old.filter((p) => p.id !== saved.id),
+      ])
+      toast('Prediction saved for over ' + next.over)
+    } catch (e) {
+      fail(errorText(e))
+      void fan.history.refetch()
+    } finally {
+      working(false)
+    }
+  }
+  return (
+    <section className="card predict">
+      <div className="row justify-between">
+        <h2>
+          <Target />
+          Predict the over
+        </h2>
+        <button
+          className="muted"
+          aria-label="How scoring works"
+          aria-expanded={info}
+          onClick={() => help(!info)}
+        >
+          <CircleHelp size={17} />
+        </button>
+      </div>
+      {info && (
+        <p className="tip">
+          Earn 10 points for an exact pick or 3 for a neighbouring range. Entries close on the first
+          delivery, even a wide.
+        </p>
+      )}
+      <p>
+        How many runs in <b>over {next.over}</b>?{' '}
+        <span className="teamTag">{next.innings === 1 ? 'IND' : 'AUS'}</span>
+      </p>
+      <div className="choices" role="group" aria-label="Runs in next over">
+        {buckets.map((v) => (
+          <button
+            key={v}
+            disabled={!!mine || busy || !online}
+            aria-pressed={label === v}
+            onClick={() => {
+              set(v)
+              fail('')
+            }}
+          >
+            {v.replace('-', '–')}
+            <small>runs</small>
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <Button className="w-full" onClick={submit} disabled={!!mine || busy || !online}>
+        {!online ? (
+          'Waiting for connection'
+        ) : mine ? (
+          <>
+            <Check size={17} />
+            Prediction locked
+          </>
+        ) : busy ? (
+          'Saving…'
+        ) : (
+          <>
+            <LockKeyhole size={15} />
+            Lock prediction
+          </>
+        )}
+      </Button>
+    </section>
+  )
+}
+export function HistoryList({ fan, login }: Props) {
+  const { history, user } = fan
+  return (
+    <section className="card">
+      <div className="panelTitle">
+        <h2>
+          <History />
+          My predictions
+        </h2>
+      </div>
+      {!user ? (
+        <div className="empty">
+          <button className="link" onClick={login}>
+            Sign in to see your picks
+          </button>
+        </div>
+      ) : history.isError ? (
+        <p className="empty">Couldn’t load picks.</p>
+      ) : history.isLoading ? (
+        <p className="empty">Loading picks…</p>
+      ) : !history.data?.length ? (
+        <p className="empty">Your first prediction will appear here.</p>
+      ) : (
+        history.data.map((p) => (
+          <div className="pick" key={p.id}>
+            <div>
+              <b>
+                {p.innings === 1 ? 'IND' : 'AUS'} · Over {p.over}
+              </b>
+              <small>
+                Match {p.round} · Picked {p.bucket} runs
+              </small>
+            </div>
+            <span>{p.void ? 'Voided' : p.points === null ? 'Locked' : p.actual + ' runs'}</span>
+            <strong className="accent">{p.points !== null ? '+' + p.points + ' pts' : '—'}</strong>
+          </div>
+        ))
+      )}
+    </section>
+  )
+}
+export function Ranks({ fan }: { fan: Fan }) {
+  const { board, user } = fan
+  return (
+    <section className="card tables ranks">
+      <div className="panelTitle">
+        <h2>
+          <Trophy />
+          Leaderboard
+        </h2>
+        <small>All rounds</small>
+      </div>
+      {board.isLoading ? (
+        <p className="empty">Loading the standings…</p>
+      ) : board.isError ? (
+        <p className="empty">Couldn’t load standings.</p>
+      ) : !board.data?.length ? (
+        <p className="empty">No predictions yet. Make the first pick to join the leaderboard.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Rank & fan</th>
+              <th>Correct</th>
+              <th>Accuracy</th>
+              <th>Pts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {board.data.map((r) => (
+              <tr key={r.userId} className={r.userId === user?.id ? 'self' : ''}>
+                <td>
+                  <span className="row">
+                    #{r.rank}{' '}
+                    <span>
+                      {r.name}
+                      {user?.id === r.userId ? ' (you)' : ''}
+                    </span>
+                  </span>
+                </td>
+                <td>
+                  {r.correct}/{r.total}
+                </td>
+                <td>{r.accuracy}%</td>
+                <td>{r.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  )
+}
+export function Chat({ fan, login, online, large = false }: Props & { large?: boolean }) {
+  const [message, set] = useState(''),
+    [error, fail] = useState(''),
+    [busy, work] = useState(false)
+  const end = useRef<HTMLDivElement>(null)
+  const client = useQueryClient()
+  const list = fan.messages.data ?? []
+  useEffect(() => {
+    const node = end.current
+    if (node) node.scrollTop = node.scrollHeight
+  }, [list.at(-1)?.id])
+  async function send(e: FormEvent) {
+    e.preventDefault()
+    if (!fan.user) return login()
+    if (!message.trim()) return
+    work(true)
+    fail('')
+    try {
+      const result = await api<Message>(base + '/chat', { text: message })
+      client.setQueryData<Message[]>(['messages'], (prev = []) =>
+        prev.some((m) => m.id === result.id) ? prev : [...prev, result].slice(-60),
+      )
+      set('')
+    } catch (e) {
+      fail(errorText(e))
+    } finally {
+      work(false)
+    }
+  }
+  return (
+    <section className={'card chat ' + (large ? 'large' : '')}>
+      <div className="panelTitle">
+        <h2>
+          <MessageCircle />
+          Fan chat
+        </h2>
+        <small>{online ? '● Live' : 'Offline'}</small>
+      </div>
+      <div className="messages" ref={end} role="log" aria-label="Match chat">
+        {!list.length && (
+          <p className="empty">
+            {fan.messages.isError
+              ? 'Couldn’t load the chat.'
+              : fan.messages.isLoading
+                ? 'Loading messages…'
+                : 'Start the conversation. Who’s your player of the match so far?'}
+          </p>
+        )}
+        {list.map((m) => (
+          <article key={m.id} className="row">
+            <Avatar name={m.user.name} />
+            <div>
+              <b>{m.user.name}</b>{' '}
+              <time>
+                {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </time>
+              <p>{m.text}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="error px-5">
+          {error}
+        </p>
+      )}
+      <form onSubmit={send} className="composer">
+        {fan.user ? (
+          <>
+            <input
+              aria-label="Chat message"
+              placeholder="Share your thoughts…"
+              value={message}
+              onChange={(e) => set(e.target.value)}
+              maxLength={280}
+            />
+            <Button aria-label="Send message" disabled={!online || busy || !message.trim()}>
+              <Send size={16} />
+            </Button>
+          </>
+        ) : (
+          <Button variant="outline" className="w-full" type="button" onClick={login}>
+            Sign in to chat <ArrowRight size={15} />
+          </Button>
+        )}
+      </form>
+    </section>
+  )
+}
+type SpeechInput = {
+  lang: string
+  start: () => void
+  abort: () => void
+  onresult: (e: { results: { transcript: string }[][] }) => void
+  onerror: () => void
+  onend: () => void
+}
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => SpeechInput
+  webkitSpeechRecognition?: new () => SpeechInput
+}
+export function Ask({ online }: { online: boolean }) {
+  const [question, set] = useState(''),
+    [pending, work] = useState(false),
+    [listening, listen] = useState(false)
+  const [thread, chat] = useState<{ q: string; a: string }[]>([])
+  const [error, fail] = useState('')
+  const speech = useRef<SpeechInput | null>(null)
+  const log = useRef<HTMLDivElement>(null)
+  const w = window as SpeechWindow
+  const Recognition = w.SpeechRecognition ?? w.webkitSpeechRecognition
+  useEffect(() => () => speech.current?.abort(), [])
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight
+  }, [thread])
+  async function ask(q: string) {
+    if (!q.trim() || pending) return
+    work(true)
+    fail('')
+    try {
+      const { answer } = await api<{ answer: string }>(base + '/ask', { question: q })
+      chat((old) => [...old, { q, a: answer }])
+      set('')
+    } catch (e) {
+      fail(errorText(e))
+    } finally {
+      work(false)
+    }
+  }
+  function record() {
+    if (!Recognition) return
+    if (listening) return speech.current?.abort()
+    const engine = new Recognition()
+    engine.lang = 'en-IN'
+    speech.current = engine
+    engine.onresult = (e) => {
+      set(e.results[0][0].transcript)
+      void ask(e.results[0][0].transcript)
+    }
+    engine.onerror = () => fail('Voice input unavailable. Check microphone access or type a question.')
+    engine.onend = () => listen(false)
+    fail('')
+    listen(true)
+    engine.start()
+  }
+  return (
+    <div className="ask">
+      <p>Ask about this match. Answers use recorded deliveries and the scorecard.</p>
+      <div className="thread" ref={log} role="log">
+        {thread.map((v, i) => (
+          <div key={i}>
+            <p>{v.q}</p>
+            <div>
+              <Sparkles size={17} />
+              {v.a}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="examples">
+        {[
+          'Who is the top scorer?',
+          'How many wickets have fallen?',
+          'How many runs in the last over?',
+          'What is the current run rate?',
+          'Who is on strike?',
+        ].map((q) => (
+          <button key={q} onClick={() => ask(q)} disabled={pending || !online}>
+            {q}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void ask(question)
+        }}
+      >
+        <input
+          aria-label="Ask the match"
+          value={question}
+          onChange={(e) => set(e.target.value)}
+          placeholder={
+            listening ? 'Listening…' : pending ? 'Checking the scorecard…' : 'Ask a match question…'
+          }
+          maxLength={350}
+        />
+        {Recognition && (
+          <Button
+            type="button"
+            variant="icon"
+            aria-pressed={listening}
+            aria-label="Ask by voice"
+            onClick={record}
+            disabled={pending || !online}
+          >
+            <Mic size={18} />
+          </Button>
+        )}
+        <Button aria-label="Ask" disabled={pending || !online || !question.trim()}>
+          <SendHorizontal size={17} />
+        </Button>
+      </form>
+      {!online && <p>Reconnect to ask a question.</p>}
+    </div>
+  )
+}
+export function Account({ user, finish }: { user: User | null; finish: (message: string) => void }) {
+  const [signup, mode] = useState(false),
+    [error, fail] = useState(''),
+    [pending, work] = useState(false)
+  const client = useQueryClient()
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const body = Object.fromEntries(new FormData(e.currentTarget))
+    work(true)
+    fail('')
+    try {
+      if (user) {
+        await api('/api/auth/logout', {})
+        client.setQueryData(['user'], null)
+        client.removeQueries({ queryKey: ['picks'] })
+        finish('Signed out')
+      } else {
+        const result = await api<{ user: User }>('/api/auth/' + (signup ? 'signup' : 'login'), body)
+        client.setQueryData(['user'], result.user)
+        finish('Welcome, ' + result.user.name)
+      }
+    } catch (e) {
+      fail(errorText(e))
+    } finally {
+      work(false)
+    }
+  }
+  return (
+    <form className="account" onSubmit={submit}>
+      {user ? (
+        <>
+          <div className="row">
+            <Avatar name={user.name} />
+            <div>
+              {user.name}
+              <small>
+                {user.email} · {user.role}
+              </small>
+            </div>
+          </div>
+          <Button variant="outline">
+            <LogOut size={16} /> Sign out
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="switch">
+            {['Sign in', 'Create account'].map((v, i) => (
+              <button
+                key={v}
+                aria-pressed={signup === !!i}
+                type="button"
+                onClick={() => {
+                  mode(!!i)
+                  fail('')
+                }}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+          {signup && (
+            <label>
+              Display name
+              <input required name="name" autoComplete="nickname" maxLength={40} />
+            </label>
+          )}
+          <label>
+            Email
+            <input name="email" autoComplete="email" type="email" required />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              autoComplete={signup ? 'new-password' : 'current-password'}
+              type="password"
+              required
+              minLength={8}
+              maxLength={72}
+              placeholder="At least 8 characters"
+            />
+          </label>
+          <Button disabled={pending}>
+            {pending ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}
+            <ArrowRight size={16} />
+          </Button>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </form>
+  )
+}
