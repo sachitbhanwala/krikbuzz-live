@@ -41,23 +41,32 @@ try {
     }
     assert.ok(ok, 'Server did not start')
   }
-  const head = async () => (await (await fetch(target[0] + '/api/matches')).json())[0].seq
-  const start = await head()
+  const starts: { id: string; name: string; seq: number }[] = await (
+    await fetch(target[0] + '/api/matches')
+  ).json()
+  assert.equal(starts.length, 4)
   const test = spawn(process.execPath, ['--import', 'tsx', 'backend/tests/load.ts'], {
     env: { ...process.env, TARGET: target.join(','), CLIENTS: '50', BALLS: '6' },
     stdio: 'inherit',
   })
   const [code] = await once(test, 'exit')
   assert.equal(code, 0)
-  const { balls } = await (await fetch(target[1] + '/api/matches/demo/balls?since=' + start)).json()
-  assert.ok(balls.length >= 6)
-  const gaps = balls
-    .slice(1)
-    .map(
-      (b: { createdAt: string }, i: number) => Date.parse(b.createdAt) - Date.parse(balls[i].createdAt),
+  for (const { id, name, seq } of starts) {
+    const { balls }: { balls: { createdAt: string; seq: number }[] } = await (
+      await fetch(target[1] + '/api/matches/' + id + '/balls?since=' + seq)
+    ).json()
+    // A fixture can be partway through its own interval when the demo probe finishes.
+    assert.ok(balls.length >= (id === 'demo' ? 6 : 5), name + ' should advance at demo speed')
+    const gaps = balls.slice(1).map((ball, i) => {
+      assert.equal(ball.seq, balls[i].seq + 1, name + ' sequence')
+      return Date.parse(ball.createdAt) - Date.parse(balls[i].createdAt)
+    })
+    console.log(name, 'intervals in ms', gaps)
+    assert.ok(
+      gaps.every((ms) => ms >= 2250 && ms <= 3000),
+      name + ' delivery interval',
     )
-  console.log('Simulator intervals, ms', gaps)
-  assert.ok(gaps.every((v: number) => v >= 2250 && v <= 3000))
+  }
 } finally {
   for (const s of servers) if (s.exitCode === null) s.kill('SIGTERM')
 }

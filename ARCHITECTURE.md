@@ -1,6 +1,6 @@
 # How the match centre works
 
-The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. One shared simulation advances even when there are no viewers.
+The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. Each fixture advances independently even when there are no viewers.
 
 ```mermaid
 flowchart TD
@@ -25,21 +25,23 @@ Local single-process mode serves the same static build from Express. The browser
 | Record | Identity and relationships | Purpose |
 | --- | --- | --- |
 | User | Primary ID, unique normalized email | bcrypt password hash, display name and server-owned role |
+| Session | Random JWT ID, user foreign key, expiry index | Verifies each sign-in against PostgreSQL. Logout deletes the record and an hourly sweep removes expired sessions. |
 | Match | Match ID | Last committed sequence, time, round, innings and a JSON scorecard projection |
 | Ball | Unique match and sequence, index on match, round, innings and over | Immutable delivery facts and cumulative totals. Commentary and its generation flag can be patched separately. |
 | Prediction | Unique match, round, innings, over and user | Bucket, actual runs, awarded points or void state |
 | ChatMessage | References user and match, indexed by user/time and match/ID | Durable moderated text and quota window |
 | Summary | Unique match, round and innings | Three validated highlights |
-| PushSubscription | Unique HTTPS endpoint | Device opt-in and encryption parameters. These are private and never part of the public API. |
+| AiBudget | One seeded row shared by all fixtures and replicas | Request and refresh times, cooldown, validated phrase indices and last successful refresh |
+| PushSubscription | Unique HTTPS endpoint, user foreign key for new and claimed devices | Selected match IDs and device encryption parameters. These are private and never part of the public API. |
 
-The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The demo has exactly one routed match. Its two squads and bowling rotations are fixed simulated lineups. Adding matches would require separate subscriptions, routing and simulation schedules keyed by match.
+The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The fixture list in `backend/src/cricket.ts` defines IDs, players, venues and bowling rotations. Startup creates missing fixtures without resetting live rounds. All match routes and both transports validate the ID against this list. Peers, replay cursors and ranking versions belong to a single fixture. An optional Socket.IO room per fixture carries only the public totals for the other score cards. The browser keys stored snapshots and in-memory predictions, chat, rankings and answers by match.
 
 ## From a tick to a fan
 
-1. Each instance checks every 250 ms. A transaction takes a row lock on the match. PostgreSQL time and the last committed timestamp gate automatic deliveries at 2,250 ms. Only one contender advances the projection in each window. Manual admin deliveries take the same lock and deliberately bypass the time gate.
+1. Each instance schedules one timer per fixture. A transaction takes a row lock on that match. PostgreSQL time and the last committed timestamp gate automatic deliveries at the same 2,250 ms interval for every fixture. Only one contender advances the projection in each window. Manual admin deliveries take the same lock and deliberately bypass the time gate.
 2. The cricket engine moves to the next innings or round if necessary. It computes the outcome and derives the next state. Runs off the bat and extras are separate. Wides and no-balls do not advance the legal-ball count. Byes and leg byes do not debit the bowler. The model supports one-run extras and bowled dismissals. A no-ball sets a free hit until the next legal ball. An odd number of completed runs swaps ends, as does an over boundary.
 3. The transaction inserts the next ball with a factual fallback line, replaces the snapshot and settles any closing over. Prediction writes compete for the same row lock. No gap exists between checking the open over and inserting a pick. A uniqueness constraint handles duplicate requests from different devices. The first delivery closes the window even if it is illegal. A shortened final over settles on its actual total. Picks for unplayed overs are void.
-4. Only after commit does the writer fan out locally and publish to Redis. An instance identifier suppresses echoes. AI commentary, recaps and optional push notifications run after fan-out. There is no model call inside the delivery transaction.
+4. Only after commit does the writer fan out locally and publish to Redis. An instance identifier suppresses echoes. A cached commentary line is saved with the delivery. Cache refresh, any cold-start patch, recaps and optional push notifications run after fan-out. There is no model call inside the delivery transaction.
 5. The UI updates from the ball snapshot. A new entrant or an over that scored or voided picks triggers a standings event. The browser updates cached picks with the shared scoring function and batches rank refreshes over 250 ms. Only the Leaderboard and Predictions views fetch ranks. Other views mark the cache stale until it is needed. A generated commentary patch replaces only the line for its own sequence.
 
 Run rate is six times runs divided by legal balls. The display 12.3 means 75 balls, not 12.3 decimal overs. The second innings targets one more than the first total. The game ends on target, ten wickets or 120 legal balls. The next tick begins another round without resetting the sequence.
@@ -48,7 +50,11 @@ Run rate is six times runs divided by legal balls. The display 12.3 means 75 bal
 
 Suppose the device has committed sequence 404. It reconnects with `since=404`. The hub first registers a peer in buffering mode, then reads the database head, say 409. It loads 405 through 409 in ascending pages of at most 250. Publications arriving during the reads remain queued. The hub sends a ready snapshot at 409 and drains the queue, skipping any sequence at or below the last one sent. A buffered 410 is now safe to deliver.
 
-If 412 arrives before 411, the peer goes back to replay instead of jumping to 412. A server-side check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. Raw clients get ping/pong checks and replay backpressure. A stalled raw connection exceeding the buffer cap is dropped and must resume. A new browser visit fetches only the current round before opening the socket. A returning browser reads its saved public snapshot first. Its cursor advances with the applied snapshot. It refreshes chat, summaries and standings after reconnect. An old cursor ahead of a restored database triggers a reset frame.
+If 412 arrives before 411, the peer goes back to replay instead of jumping to 412. A server-side check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. Raw clients get ping/pong checks. Both transports pause replay between pages under backpressure. A peer that exceeds the buffer ceiling or waits over 15 seconds for a page to drain must reconnect. A new browser visit fetches only the current round before opening the socket. A returning browser reads its saved public snapshot first. Its cursor advances with the applied snapshot. An old cursor ahead of a restored database triggers a reset frame.
+
+The browser waits until a chat panel approaches the viewport to load its history. On reconnect, Socket.IO sends newer chat messages, the latest summary and commentary patches for cached balls. The browser merges messages by ID, including messages that arrived while the initial request was running. Private query data stays in memory. A session change clears cached picks. A new pick ID or a pending over that ended during the outage triggers one history refresh.
+
+Each hub assigns a new ranking version when it receives a standings change. A reconnect to the same revision can reuse the cached table. Switching instances, restarting a server or losing the Redis subscription changes the version so the browser rechecks the next visible table. The browser reuses an answer for the same question and delivery. The model client shares identical requests only while they are in flight.
 
 This provides ordered, de-duplicated processing by sequence. It does not promise transport-level exactly-once delivery across crashes. Redis is an accelerator. The durable replay source is PostgreSQL. Chat and commentary are refreshed as current state instead of replayed as ball events.
 
@@ -56,7 +62,13 @@ This provides ordered, de-duplicated processing by sequence. It does not promise
 
 For “Who is the top scorer?” the server reads the committed batting figures for this round, sorts actual bat runs and includes any ties. It computes last-over totals from deliveries up to the snapshot sequence. A bounded intent matcher rejects unsupported requests, including attempts to supply a different score. Gemini can select an exact answer from verified choices. If the response adds a number, changes a name or fails parsing, the application returns the verified answer. It never executes generated SQL.
 
-Commentary uses a separate, constrained vocabulary. For example, a wide can pair the stored names with a wide phrase. A boundary or wicket phrase would fail validation. This trades variety for factual control. Moderation is different. It is a classification task with a local abuse filter and an optional model veto. When the provider is unavailable the local filter alone has lower coverage. Model results cannot mutate runs, wickets, ranks or roles.
+Gemini pairs approved openings with endings for each of the eleven delivery outcomes. The server rejects the whole set if any outcome is missing, repeated choices occur or an index is out of range. Each ball selects among the three pairs for its outcome and supplies its own player names. This limits variety but keeps wickets, boundaries and extras tied to the scorecard. Innings recaps always include the total plus two verified statistics chosen from the same saved preferences.
+
+One process reserves a refresh under a PostgreSQL row lock, then releases the lock before calling Gemini. The other fixtures share the pending result. Replicas load the validated choices from PostgreSQL and render from memory. The set is renewed after 24 hours. During a refresh the last valid set stays in use. On a cold start the initial ball carries a factual fallback and can receive a later commentary patch.
+
+All Gemini attempts count toward rolling minute and 24-hour limits, including failures. The same lock protects those windows across processes and restarts. When a refresh is due, the app reserves capacity for it ahead of fan requests. It allows at most two refresh attempts per rolling day and shares provider cooldowns across replicas. Limits apply to this database only.
+
+Moderation is different. It is a classification task with a local abuse filter and an optional model veto. When the provider is unavailable the local filter alone has lower coverage. Model results cannot mutate runs, wickets, ranks or roles.
 
 ## What breaks first at 100,000 fans
 

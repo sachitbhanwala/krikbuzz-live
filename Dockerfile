@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS base
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY package*.json ./
@@ -15,7 +15,8 @@ COPY frontend frontend
 COPY backend/src/cricket.ts backend/src/cricket.ts
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w frontend
-FROM nginx:alpine AS web
+FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS web
+COPY --from=web-build /srv/frontend/.next/script-policy.conf /etc/nginx/script-policy.conf
 COPY infra/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=web-build /srv/frontend/out /usr/share/nginx/html
 

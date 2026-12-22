@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   Check,
@@ -18,8 +18,10 @@ import {
 import { buckets } from '../../backend/src/cricket'
 import {
   api,
-  base,
+  ApiError,
+  useFixture,
   errorText,
+  mergeMessages,
   type WindowPick,
   type Fan,
   type User,
@@ -29,6 +31,7 @@ import {
 import { Avatar, Button } from './ui'
 type Props = { fan: Fan; login: () => void; toast: (msg: string) => void; online: boolean }
 export function Predict({ next, fan, login, toast, online }: Props & { next: WindowPick }) {
+  const { id, base, sides } = useFixture()
   const [selected, set] = useState('')
   const [info, help] = useState(false)
   const [busy, working] = useState(false)
@@ -39,20 +42,22 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
   )
   const label = mine?.bucket || selected
   async function submit() {
+    if (busy || !online || mine || fan.history.isFetching) return
     if (!fan.user) return login()
     if (!selected) return fail('Choose a run range first.')
     working(true)
     fail('')
     try {
       const saved = await api<Prediction>(base + '/predictions', { ...next, bucket: selected })
-      client.setQueryData<Prediction[]>(['picks', fan.user.id], (old = []) => [
+      client.setQueryData<Prediction[]>(['picks', id, fan.user.id], (old = []) => [
         saved,
         ...old.filter((p) => p.id !== saved.id),
       ])
       toast('Prediction saved for over ' + next.over)
     } catch (e) {
       fail(errorText(e))
-      void fan.history.refetch()
+      // A conflict or lost response can mean another pick was already saved.
+      if (!(e instanceof ApiError) || e.status === 409 || e.status >= 500) void fan.history.refetch()
     } finally {
       working(false)
     }
@@ -81,7 +86,7 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
       )}
       <p>
         How many runs in <b>over {next.over}</b>?{' '}
-        <span className="teamTag">{next.innings === 1 ? 'IND' : 'AUS'}</span>
+        <span className="teamTag">{sides[next.innings - 1].code}</span>
       </p>
       <div className="choices" role="group" aria-label="Runs in next over">
         {buckets.map((v) => (
@@ -104,7 +109,11 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
           {error}
         </p>
       )}
-      <Button className="w-full" onClick={submit} disabled={!!mine || busy || !online}>
+      <Button
+        className="w-full"
+        onClick={submit}
+        disabled={!!mine || busy || !online || fan.history.isFetching}
+      >
         {!online ? (
           'Waiting for connection'
         ) : mine ? (
@@ -125,6 +134,7 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
   )
 }
 export function HistoryList({ fan, login }: Props) {
+  const { sides } = useFixture()
   const { history, user } = fan
   return (
     <section className="card">
@@ -151,7 +161,7 @@ export function HistoryList({ fan, login }: Props) {
           <div className="pick" key={p.id}>
             <div>
               <b>
-                {p.innings === 1 ? 'IND' : 'AUS'} · Over {p.over}
+                {sides[p.innings - 1].code} · Over {p.over}
               </b>
               <small>
                 Match {p.round} · Picked {p.bucket} runs
@@ -218,27 +228,50 @@ export function Ranks({ fan }: { fan: Fan }) {
   )
 }
 export function Chat({ fan, login, online, large = false }: Props & { large?: boolean }) {
+  const { id, base } = useFixture()
   const [message, set] = useState(''),
     [error, fail] = useState(''),
     [busy, work] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const client = useQueryClient()
-  const list = fan.messages.data ?? []
+  const [visible, setVisible] = useState(large)
+  useEffect(() => {
+    if (visible || !end.current) return
+    if (!('IntersectionObserver' in window)) return setVisible(true)
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) setVisible(true)
+      },
+      { rootMargin: '150px' },
+    )
+    observer.observe(end.current)
+    return () => observer.disconnect()
+  }, [visible])
+  const messages = useQuery({
+    queryKey: ['messages', id],
+    enabled: visible && online,
+    staleTime: Infinity,
+    queryFn: async () => {
+      const history = await api<Message[]>(base + '/chat')
+      // Preserve messages that arrived by socket while the initial request was in flight.
+      return mergeMessages(history, client.getQueryData<Message[]>(['messages', id]) ?? [])
+    },
+  })
+  const list = messages.data ?? []
   useEffect(() => {
     const node = end.current
     if (node) node.scrollTop = node.scrollHeight
   }, [list.at(-1)?.id])
   async function send(e: FormEvent) {
     e.preventDefault()
+    if (busy || !online) return
     if (!fan.user) return login()
     if (!message.trim()) return
     work(true)
     fail('')
     try {
       const result = await api<Message>(base + '/chat', { text: message })
-      client.setQueryData<Message[]>(['messages'], (prev = []) =>
-        prev.some((m) => m.id === result.id) ? prev : [...prev, result].slice(-60),
-      )
+      client.setQueryData<Message[]>(['messages', id], (prev) => mergeMessages(prev, [result]))
       set('')
     } catch (e) {
       fail(errorText(e))
@@ -258,9 +291,9 @@ export function Chat({ fan, login, online, large = false }: Props & { large?: bo
       <div className="messages" ref={end} role="log" aria-label="Match chat">
         {!list.length && (
           <p className="empty">
-            {fan.messages.isError
+            {messages.isError
               ? 'Couldn’t load the chat.'
-              : fan.messages.isLoading
+              : messages.isPending
                 ? 'Loading messages…'
                 : 'Start the conversation. Who’s your player of the match so far?'}
           </p>
@@ -318,13 +351,17 @@ type SpeechWindow = Window & {
   SpeechRecognition?: new () => SpeechInput
   webkitSpeechRecognition?: new () => SpeechInput
 }
-export function Ask({ online }: { online: boolean }) {
+export function Ask({ online, seq }: { online: boolean; seq?: number }) {
+  const client = useQueryClient()
+  const { id, base } = useFixture()
   const [question, set] = useState(''),
     [pending, work] = useState(false),
     [listening, listen] = useState(false)
   const [thread, chat] = useState<{ q: string; a: string }[]>([])
   const [error, fail] = useState('')
   const speech = useRef<SpeechInput | null>(null)
+  const currentBall = useRef(seq)
+  currentBall.current = seq
   const log = useRef<HTMLDivElement>(null)
   const w = window as SpeechWindow
   const Recognition = w.SpeechRecognition ?? w.webkitSpeechRecognition
@@ -333,11 +370,18 @@ export function Ask({ online }: { online: boolean }) {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [thread])
   async function ask(q: string) {
-    if (!q.trim() || pending) return
+    const delivery = currentBall.current
+    if (!q.trim() || pending || !online || delivery === undefined) return
     work(true)
     fail('')
     try {
-      const { answer } = await api<{ answer: string }>(base + '/ask', { question: q })
+      const { answer } = await client.fetchQuery({
+        queryKey: ['ask', id, delivery, q.trim().toLowerCase().replace(/\s+/g, ' ')],
+        queryFn: () => api<{ answer: string }>(base + '/ask', { question: q }),
+        retry: false,
+        staleTime: Infinity,
+        gcTime: 30000,
+      })
       chat((old) => [...old, { q, a: answer }])
       set('')
     } catch (e) {
@@ -431,12 +475,14 @@ export function Ask({ online }: { online: boolean }) {
   )
 }
 export function Account({ user, finish }: { user: User | null; finish: (message: string) => void }) {
+  const { id } = useFixture()
   const [signup, mode] = useState(false),
     [error, fail] = useState(''),
     [pending, work] = useState(false)
   const client = useQueryClient()
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (pending) return
     const body = Object.fromEntries(new FormData(e.currentTarget))
     work(true)
     fail('')
@@ -448,6 +494,7 @@ export function Account({ user, finish }: { user: User | null; finish: (message:
         finish('Signed out')
       } else {
         const result = await api<{ user: User }>('/api/auth/' + (signup ? 'signup' : 'login'), body)
+        if (signup) client.setQueryData(['picks', id, result.user.id], [])
         client.setQueryData(['user'], result.user)
         finish('Welcome, ' + result.user.name)
       }
@@ -470,7 +517,7 @@ export function Account({ user, finish }: { user: User | null; finish: (message:
               </small>
             </div>
           </div>
-          <Button variant="outline">
+          <Button variant="outline" disabled={pending}>
             <LogOut size={16} /> Sign out
           </Button>
         </>

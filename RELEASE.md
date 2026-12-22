@@ -1,5 +1,33 @@
 # Verification and release checklist
 
+## Verified locally on 22 December 2026
+
+This run used `development` at `4b7918e` with the pull request workflow, dependency pins and push regression changes in this revision. It ran the Node service and static Next.js export directly on macOS with Node 22.12.0, PostgreSQL 15.14 and Redis 7.4.12. No production data or provider credentials were used.
+
+**Upgrade notice.** Apply all three migrations before starting the new API. The sessions and devices migration requires existing users to sign in again once. Rebuild the browser and API together so the generated script hashes match the static files.
+
+| Check | Result |
+| --- | --- |
+| Clean locked install, Prisma client, TypeScript and production build | Passed |
+| Fresh database | All three migrations applied |
+| Unit tests | 8 passed |
+| Integration tests | 13 individual cases passed, including 8 HTTP and realtime cases using two app instances. Node counts 15 results including the two parent suites. |
+| Web Push stub | All 23 devices received an attempt across multiple batches. Only the 404 and 410 subscriptions were deleted. The 503 subscription remained. |
+| Chrome with one local app instance | Account, picks, chat, moderation, Q&A, offline reload and four-ball recovery passed |
+| Two Node processes with Redis | Both runs delivered 300 of 300 messages to 50 clients over six balls. Loopback p95, maximum and largest client spread were 12/12/3 ms on the first run and 56/58/14 ms on the final run. |
+
+### Pull request checks
+
+The [regression workflow](.github/workflows/regression.yml) runs on pull requests and manual dispatch. Its [Compose override](.github/compose.ci.yml) reuses the pinned PostgreSQL 16 and Redis 7 images and publishes their ports only on runner loopback. The tests run serially after the build and migrations. The public smoke test remains separate.
+
+Review weekly Dependabot pull requests for the Dockerfile, Compose images and action commits. Confirm the regression job passes on the proposed revision and check the release notes before merging. For image changes, also build the affected container stages and check migration, health and WebSocket behavior in staging.
+
+Both workflows passed actionlint and the Compose configurations rendered locally. Hosted Actions, the running containers, Nginx and external services still require separate verification.
+
+### Physical device check (pending)
+
+On an opted-in test device over HTTPS, sign in, enable background alerts and close the tab. Confirm a simulated wicket produces one notification. Reopen the app, turn alerts off and confirm no notification arrives for the next wicket. Record the revision, device, browser, time and both outcomes. The stub test covers delivery handling only.
+
 ## Verified locally on 21 December 2026
 
 A fresh npm install, Prisma generation, both migrations, the production build, TypeScript checks and six unit tests passed. The API suite passed seven subtests plus its enclosing test. The browser run used an isolated Chrome profile with real Postgres and Redis. It exercised signup, login, logout, a pick, standings, abusive and accepted chat, a grounded question, the scorecard and stats tabs, an offline reload and recovery of four missed balls. Phone widths included 320 and 390 pixels.
@@ -21,7 +49,7 @@ The Gemini adapter was exercised with a stubbed provider response and fallback b
 
 1. Use an always-on host with Docker Compose, persistent disk and inbound HTTPS. Build from a clean checkout. Set unique POSTGRES_PASSWORD and JWT_SECRET, the exact public HTTPS origin without trailing slash, the provider key and optional push settings. Keep secrets in a private environment or a deployment secret manager. Never copy a development .env into a public repository.
 2. Start with `docker compose up --build -d`. Confirm migrations finished successfully, then check `docker compose ps` and logs for both APIs. Keep database and Redis ports private. Put a TLS terminator in front of the web port. Only allow the public proxy to reach that port. Forward WebSocket upgrades on both socket paths, disable buffering and use idle timeouts over 90 seconds. Ensure the trusted edge preserves the real client IP for request limits.
-3. In a fresh private window over HTTPS verify `/api/health`, the demo score, sign up, predict, send a chat message, ask a question and confirm an AI commentary patch with a configured model. Check a fresh login and a fan rejection on the admin endpoint. Use browser offline mode to miss several balls, reload and reconnect.
+3. In a fresh private window over HTTPS verify `/api/health`, the demo score, sign up, predict, send a chat message, ask a question and check that all four feeds show AI commentary with a configured model. Look for `ai=true` on warm deliveries or a `commentary` patch on cold start. Check a fresh login and a fan rejection on the admin endpoint. Use browser offline mode to miss several balls, reload and reconnect.
 4. Run `TARGET=https://your-host.example CLIENTS=50 BALLS=10 npm run load` with synchronized clocks. Record latency on the deployed URL. Stop one API container during a separate resilience test, confirm automatic recovery, then start it again. Check that Redis subscriptions resume.
 5. Test notification permissions on a physical device. Enable Web Push with a valid contact and check a delivery while the tab is closed. Verify voice questions where supported. Set up uptime monitoring, PostgreSQL backups, disk alerts and provider spend limits. Keep the simulator online through the evaluation window.
 

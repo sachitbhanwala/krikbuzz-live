@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { MapPin, Radio, ChevronDown, ChartNoAxesColumn } from 'lucide-react'
 import { overs, rate, type Card } from '../../backend/src/cricket'
-import type { Ball, Centre } from '../lib/live'
+import { useFixture, type Ball, type Centre } from '../lib/live'
 import { Bat } from './ui'
 
 export function Chip({ b }: { b?: Ball }) {
@@ -13,10 +13,20 @@ export function Chip({ b }: { b?: Ball }) {
     </span>
   )
 }
-function Team({ name, card, active }: { name: string; card?: Card; active: boolean }) {
+function Team({
+  name,
+  flag,
+  card,
+  active,
+}: {
+  name: string
+  flag: string
+  card?: Card
+  active: boolean
+}) {
   return (
     <div className={'team ' + (active ? 'activeTeam' : '')}>
-      <img src={name === 'India' ? '/in.svg' : '/au.svg'} width="72" height="52" alt="" />
+      <img src={flag} width="72" height="52" alt="" />
       <div>
         <div className="teamname">
           {name}
@@ -35,7 +45,19 @@ function Team({ name, card, active }: { name: string; card?: Card; active: boole
     </div>
   )
 }
-export function Hero({ centre, status }: { centre: Centre; status: string }) {
+export function Hero({
+  centre,
+  status,
+  showMatches,
+}: {
+  centre: Centre
+  status: string
+  showMatches: () => void
+}) {
+  const {
+    sides: [home, away],
+    venue,
+  } = useFixture()
   const {
     match: { state: s },
     balls,
@@ -48,10 +70,10 @@ export function Hero({ centre, status }: { centre: Centre; status: string }) {
   const outcome =
     s.result ||
     (c.finished
-      ? 'Innings break • Australia need ' + (c.score + 1) + ' to win'
+      ? 'Innings break • ' + away.name + ' need ' + (c.score + 1) + ' to win'
       : target
-        ? 'Australia need ' + (target - c.score) + ' runs from ' + left + ' balls'
-        : 'India are batting first')
+        ? away.name + ' need ' + (target - c.score) + ' runs from ' + left + ' balls'
+        : home.name + ' are batting first')
   return (
     <section className="hero" aria-label="Live scoreboard">
       <div className="heroTop row justify-between">
@@ -66,14 +88,16 @@ export function Hero({ centre, status }: { centre: Centre; status: string }) {
         </div>
         <span className="row venue">
           <MapPin size={14} />
-          Wankhede Stadium, Mumbai
+          {venue}
         </span>
-        <span className="shortVenue">Demo</span>
+        <button className="shortVenue" onClick={showMatches}>
+          All matches <ChevronDown size={13} />
+        </button>
       </div>
       <div className="teamLine">
-        <Team name="India" card={s.first ?? c} active={s.innings === 1 && !c.finished} />
+        <Team {...home} card={s.first ?? c} active={s.innings === 1 && !c.finished} />
         <div className="versus">VS</div>
-        <Team name="Australia" card={s.first ? c : undefined} active={s.innings === 2 && !c.finished} />
+        <Team {...away} card={s.first ? c : undefined} active={s.innings === 2 && !c.finished} />
       </div>
       <div className="matchStatus">
         <span className="sr-only" aria-live="polite">
@@ -206,6 +230,7 @@ export function ScoreTable({ card: c, full = false }: { card: Card; full?: boole
   )
 }
 export function Commentary({ balls, all, onAll }: { balls: Ball[]; all?: boolean; onAll: () => void }) {
+  const { sides } = useFixture()
   const [filter, setFilter] = useState('All balls')
   const [paused, pause] = useState<Ball[] | null>(null)
   const list = (paused ?? balls)
@@ -254,7 +279,7 @@ export function Commentary({ balls, all, onAll }: { balls: Ball[]; all?: boolean
           <div>
             <p>{b.commentary}</p>
             <small>
-              {b.innings === 1 ? 'IND' : 'AUS'} {b.score}/{b.wickets} {b.ai ? ' · AI commentary' : ''}
+              {sides[b.innings - 1].code} {b.score}/{b.wickets} {b.ai ? ' · AI commentary' : ''}
             </small>
           </div>
         </article>
@@ -279,7 +304,9 @@ export function Stats({ centre }: { centre: Centre }) {
         .filter((v): v is Card => !!v)
         .map((c) => {
           const rows = Array.from({ length: 20 }, (_, i) =>
-            centre.balls.filter((b) => b.innings === (c.team === 'India' ? 1 : 2) && b.over === i + 1),
+            centre.balls.filter(
+              (b) => b.innings === (c === s.first ? 1 : s.innings) && b.over === i + 1,
+            ),
           )
           const values = rows.map((list) => list.reduce((n, b) => n + b.totalRuns, 0))
           const max = Math.max(15, ...values)

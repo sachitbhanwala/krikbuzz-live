@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { points, type Delivery, type State } from '../../backend/src/cricket'
+import { compactScore, fixtures, points, type Delivery, type State } from '../../backend/src/cricket'
 
 export type WindowPick = { round: number; innings: number; over: number }
 export type Prediction = WindowPick & {
@@ -26,60 +26,106 @@ export type Ball = Delivery & { seq: number; commentary: string; ai: boolean; cr
 export type Summary = { round: number; innings: number; highlights: string[] }
 export type Match = { id: string; seq: number; state: State; next: WindowPick }
 export type Centre = { match: Match; balls: Ball[]; summary: Summary | null }
+type Resume = {
+  viewer: string | null
+  rankVersion: string
+  lastPick: number
+  commentary: Pick<Ball, 'seq' | 'commentary'>[]
+  summary: Summary | null
+  messages: Message[]
+}
 type Event =
   | { type: 'reset' }
   | ({ type: 'ball'; match?: Match } & Ball)
-  | { type: 'ready'; match: Match }
+  | { type: 'ready'; match: Match; sync?: Resume }
   | { type: 'chat'; message: Message }
-  | { type: 'standings'; settled?: WindowPick & { actual: number; finished: boolean } }
+  | {
+      type: 'standings'
+      rankVersion: string
+      settled?: WindowPick & { actual: number; finished: boolean }
+    }
   | { type: 'commentary'; seq: number; commentary: string }
   | { type: 'summary'; summary: Summary }
-export const base = '/api/matches/demo'
-export async function api<T>(path: string, body?: object): Promise<T> {
+export const FixtureContext = createContext(fixtures[0])
+export function useFixture() {
+  const fixture = useContext(FixtureContext)
+  return { ...fixture, base: '/api/matches/' + fixture.id }
+}
+export type Ticker = ReturnType<typeof compactScore>
+const storageKey = (id: string) => 'krikbuzz.score.v1' + (id === 'demo' ? '' : '.' + id)
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+export function mergeMessages(previous: Message[] = [], incoming: Message[]) {
+  const byId = new Map([...previous, ...incoming].map((m) => [m.id, m]))
+  return [...byId.values()].sort((a, b) => a.id - b.id).slice(-60)
+}
+export async function api<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(10000)
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
     credentials: 'same-origin',
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(10000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (res.status === 204) return undefined as T
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error || 'Please try again.')
-  return data
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new ApiError(res.status, data?.error || 'Please try again.')
+  }
+  return res.json()
 }
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Please try again.')
-const key = 'krikbuzz.score.v1'
+// Another device can add a pick. Otherwise only an over or innings ending
+// while disconnected can have changed a pending pick.
+function historyChanged(picks: Prediction[], latestId: number, state: State) {
+  if ((picks[0]?.id ?? 0) !== latestId) return true
+  return picks.some((p) => {
+    if (p.void || p.points !== null) return false
+    if (p.round !== state.round) return p.round < state.round
+    if (p.innings !== state.innings) return p.innings < state.innings
+    return state.current.finished || p.over * 6 <= state.current.legalBalls
+  })
+}
 function save(centre: Centre) {
   try {
-    localStorage.setItem(key, JSON.stringify(centre))
+    localStorage.setItem(storageKey(centre.match.id), JSON.stringify(centre))
   } catch {}
 }
-function stored(): Centre | null {
+function stored(id: string): Centre | null {
   try {
-    return JSON.parse(localStorage.getItem(key) || 'null')
+    const saved = JSON.parse(localStorage.getItem(storageKey(id)) || 'null')
+    return saved?.match?.id === id ? saved : null
   } catch {
     return null
   }
 }
 
 export function useMatch() {
+  const { id, base, sides } = useFixture()
+  const alertKey = id === 'demo' ? 'alerts' : 'alerts.' + id
+  const [scores, setScores] = useState<Record<string, Ticker>>({})
   const [centre, setCentre] = useState<Centre | null>(null)
   const [status, setStatus] = useState<'Connecting' | 'Live' | 'Reconnecting' | 'Offline'>('Connecting')
   const [attempt, setAttempt] = useState(0)
   const [alerts, setAlerts] = useState(false)
   const client = useQueryClient()
   const latest = useRef<Centre | null>(null)
-  const connectedBefore = useRef(false)
   useEffect(() => {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
     setAlerts(
-      !!localStorage.getItem('alerts') &&
+      !!localStorage.getItem(alertKey) &&
         'Notification' in window &&
         Notification.permission === 'granted',
     )
-  }, [])
+  }, [alertKey])
   useEffect(() => {
+    const versionKey = ['rankVersion', id]
     let alive = true
     let socket: ReturnType<typeof io> | undefined
     let retry: ReturnType<typeof setTimeout>
@@ -103,19 +149,25 @@ export function useMatch() {
     window.addEventListener('online', restart)
     window.addEventListener('offline', offline)
     const watchdog = setInterval(() => {
-      if (navigator.onLine && Date.now() - lastAt > 10500) restart()
+      // Socket.IO handles connection retries. Only replace a connected but silent socket.
+      if (navigator.onLine && socket?.connected && Date.now() - lastAt > 10500) restart()
     }, 4000)
     async function start() {
-      const cached = latest.current ?? stored()
+      const cached = latest.current ?? stored(id)
       if (cached) {
         latest.current = cached
         setCentre(cached)
       }
+      if (!navigator.onLine) return offline()
       // On reload resume at the saved cursor. On first visit fetch only this round.
       let initial = cached
       if (!initial) {
         try {
-          initial = await api<Centre>(base)
+          initial = await client.fetchQuery<Centre>({
+            queryKey: ['initial-match', id],
+            queryFn: () => api<Centre>(base),
+            retry: false,
+          })
         } catch {
           if (alive) {
             disconnected()
@@ -131,24 +183,56 @@ export function useMatch() {
       let balls = initial.balls
       let summary = initial.summary
       let ready = false
+      const resumeQuery = () => {
+        const chat = client.getQueryData<Message[]>(['messages', id])
+        const viewer = client.getQueryData<User>(['user'])
+        return {
+          matchId: id,
+          scores: 1,
+          since: last,
+          sync: 1,
+          history: viewer && client.getQueryData(['picks', id, viewer.id]) ? 1 : 0,
+          pending: balls.find((b) => !b.ai)?.seq ?? 0,
+          ...(chat && { chatSince: chat.at(-1)?.id ?? 0 }),
+        }
+      }
+      function receiveMessages(incoming: Message[]) {
+        const state = client.getQueryState(['messages', id])
+        // Don't seed a partial history before the panel has ever loaded.
+        if (state?.data === undefined && state?.fetchStatus !== 'fetching') return
+        client.setQueryData<Message[]>(['messages', id], (prev) => mergeMessages(prev, incoming))
+      }
       socket = io({
         transports: ['websocket'],
-        query: { matchId: 'demo', since: last },
+        query: resumeQuery(),
         reconnectionDelay: 500,
         reconnectionDelayMax: 4000,
         forceNew: true,
       })
-      socket.on('disconnect', () => {
+      socket.on('scores', (updates: Ticker[]) => {
+        if (!alive) return
+        setScores((prev) => {
+          const next = { ...prev }
+          for (const item of updates)
+            if (!prev[item.id] || item.seq >= prev[item.id].seq) next[item.id] = item
+          return next
+        })
+      })
+      socket.on('connect', () => {
+        lastAt = Date.now()
+      })
+      socket.on('disconnect', (reason) => {
         ready = false
         disconnected()
+        if (reason === 'io server disconnect' && navigator.onLine) retry = setTimeout(restart, 1500)
       })
       socket.on('connect_error', disconnected)
       socket.io.on('reconnect_attempt', () => {
-        socket!.io.opts.query = { matchId: 'demo', since: latest.current!.match.seq }
         last = latest.current!.match.seq
         balls = latest.current!.balls
+        socket!.io.opts.query = resumeQuery()
       })
-      const invalidate = (name: string) => void client.invalidateQueries({ queryKey: [name] })
+      const invalidate = (name: string) => void client.invalidateQueries({ queryKey: [name, id] })
       socket.on('event', (e: Event) => {
         lastAt = Date.now()
         if (e.type === 'reset') {
@@ -160,30 +244,34 @@ export function useMatch() {
         }
         if (e.type === 'ready') {
           ready = true
-          // The first ready enables the queries. Only reconnects need to recover missed changes.
-          const reconnecting = connectedBefore.current
-          if (reconnecting) {
-            for (const k of ['messages', 'ranks', 'picks', 'user']) invalidate(k)
+          if (e.sync) {
+            // These patches are for cached deliveries only. New balls are already replayed.
+            const patches = new Map(e.sync.commentary.map((p) => [p.seq, p.commentary]))
+            balls = balls.map((b) =>
+              patches.has(b.seq) ? { ...b, ai: true, commentary: patches.get(b.seq)! } : b,
+            )
+            summary = e.sync.summary
+            if (e.sync.messages.length) receiveMessages(e.sync.messages)
+            const user = client.getQueryData<User | null>(['user'])
+            if (!e.sync.viewer) {
+              client.setQueryData(['user'], null)
+              client.removeQueries({ queryKey: ['picks'] })
+            } else if (e.sync.viewer !== user?.id) {
+              client.removeQueries({ queryKey: ['picks'] })
+              void client.resetQueries({ queryKey: ['user'] })
+            } else {
+              const picks = client.getQueryData<Prediction[]>(['picks', id, user.id])
+              if (picks && historyChanged(picks, e.sync.lastPick, e.match.state)) invalidate('picks')
+            }
+            if (client.getQueryData(versionKey) !== e.sync.rankVersion) invalidate('ranks')
+            client.setQueryData(versionKey, e.sync.rankVersion)
           }
-          connectedBefore.current = true
           setStatus('Live')
           display({
             match: e.match,
             balls: balls.filter((b) => b.round === e.match.state.round),
             summary,
           })
-          // Recover commentary and innings summaries that landed during the disconnect.
-          if (!reconnecting && !cached && initial.match.seq === last) return
-          void api<Centre>(base)
-            .then((fresh) => {
-              if (!alive || fresh.match.seq < latest.current!.match.seq) return
-              if (fresh.match.seq === last) {
-                balls = fresh.balls
-                summary = fresh.summary
-                display(fresh)
-              }
-            })
-            .catch(() => {})
         } else if (e.type === 'ball') {
           if (e.seq <= last) return
           if (e.seq !== last + 1) {
@@ -195,14 +283,18 @@ export function useMatch() {
           balls = [...balls.filter((b) => b.round === ball.round), ball]
           if (ready && match) {
             display({ match, balls, summary })
-            if (ball.wicket && localStorage.getItem('alerts') === 'on' && 'serviceWorker' in navigator) {
+            if (ball.wicket && localStorage.getItem(alertKey) === 'on' && 'serviceWorker' in navigator) {
               void navigator.serviceWorker.ready
                 .then((r) =>
-                  r.showNotification('Wicket! ' + ball.batter, {
-                    body: ball.commentary,
-                    icon: '/icon-192.png',
-                    tag: 'ball-' + ball.seq,
-                  }),
+                  r.showNotification(
+                    sides.map((t) => t.code).join(' v ') + ' · Wicket! ' + ball.batter,
+                    {
+                      data: { matchId: id },
+                      body: ball.commentary,
+                      icon: '/icon-192.png',
+                      tag: id + '-ball-' + ball.seq,
+                    },
+                  ),
                 )
                 .catch(() => {})
             }
@@ -214,15 +306,12 @@ export function useMatch() {
           summary = e.summary
           if (ready) display({ ...latest.current!, summary })
         } else if (e.type === 'chat') {
-          client.setQueryData<Message[]>(['messages'], (prev = []) =>
-            [...prev.filter((m) => m.id !== e.message.id), e.message]
-              .sort((a, b) => a.id - b.id)
-              .slice(-60),
-          )
+          receiveMessages([e.message])
         } else if (e.type === 'standings') {
+          client.setQueryData(versionKey, e.rankVersion)
           // Don't let an older response overwrite the change. Batch bursts of new entrants
           // and refetch only if the board is still visible and stale.
-          const queryKey = ['ranks']
+          const queryKey = ['ranks', id]
           void client.cancelQueries({ queryKey })
           void client.invalidateQueries({ queryKey, refetchType: 'none' })
           rankRefresh ??= setTimeout(() => {
@@ -234,7 +323,7 @@ export function useMatch() {
           }, 250)
           const result = e.settled
           if (!result) return
-          client.setQueriesData<Prediction[]>({ queryKey: ['picks'] }, (picks) =>
+          client.setQueriesData<Prediction[]>({ queryKey: ['picks', id] }, (picks) =>
             picks?.map((p) => {
               if (
                 p.void ||
@@ -262,7 +351,7 @@ export function useMatch() {
       window.removeEventListener('online', restart)
       window.removeEventListener('offline', offline)
     }
-  }, [attempt, client])
+  }, [attempt, client, id, base, alertKey, sides])
   async function toggle() {
     if (!alerts) {
       if (!('Notification' in window) || !('serviceWorker' in navigator))
@@ -272,62 +361,73 @@ export function useMatch() {
     }
     const worker = await navigator.serviceWorker.ready
     if (alerts) {
-      if ('pushManager' in worker) {
+      if (localStorage.getItem(alertKey) === 'background' && 'pushManager' in worker) {
         const subscription = await worker.pushManager.getSubscription()
         if (subscription) {
-          await api(base + '/alerts/remove', subscription.toJSON())
-          await subscription.unsubscribe()
+          const result = await api<{ remaining: number } | undefined>(
+            base + '/alerts/remove',
+            subscription.toJSON(),
+          )
+          if (!result?.remaining) await subscription.unsubscribe()
         }
       }
-      localStorage.removeItem('alerts')
+      localStorage.removeItem(alertKey)
       setAlerts(false)
       return 'Alerts off'
     }
-    const { publicKey } = await api<{ publicKey: string | null }>(base + '/alerts')
-    if (publicKey && client.getQueryData(['user']) && 'pushManager' in worker) {
+    const { publicKey } =
+      client.getQueryData(['user']) && 'pushManager' in worker
+        ? await client.fetchQuery({
+            queryKey: ['push-key'],
+            queryFn: () => api<{ publicKey: string | null }>(base + '/alerts'),
+            staleTime: Infinity,
+          })
+        : { publicKey: null }
+    if (publicKey) {
       const subscription = await worker.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: publicKey,
       })
       await api(base + '/alerts', subscription.toJSON())
-      localStorage.setItem('alerts', 'background')
+      localStorage.setItem(alertKey, 'background')
       setAlerts(true)
       return 'Background wicket alerts enabled'
     }
-    localStorage.setItem('alerts', 'on')
+    localStorage.setItem(alertKey, 'on')
     setAlerts(true)
     return 'Alerts enabled while connected'
   }
-  return { centre, status, retry: () => setAttempt((v) => v + 1), alerts, toggle }
+  const strip = status === 'Live' && centre ? { ...scores, [id]: compactScore(centre.match) } : {}
+  return { centre, scores: strip, status, retry: () => setAttempt((v) => v + 1), alerts, toggle }
 }
 export function useFan(live: boolean, showRanks: boolean) {
+  const { id, base } = useFixture()
   const query = useQuery({
     queryKey: ['user'],
     enabled: live,
+    staleTime: Infinity,
     queryFn: async () => {
-      const res = await fetch('/api/auth/me')
-      if (res.status === 401) return null
-      if (!res.ok) throw Error('Sign in again.')
-      return (await res.json()).user as User
+      try {
+        return (await api<{ user: User }>('/api/auth/me')).user
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null
+        throw e
+      }
     },
   })
   const user = query.data ?? null
   const history = useQuery({
-    queryKey: ['picks', user?.id],
+    queryKey: ['picks', id, user?.id],
     queryFn: () => api<Prediction[]>(base + '/predictions'),
     enabled: live && !!user,
+    staleTime: Infinity,
   })
   const board = useQuery({
-    queryKey: ['ranks'],
-    queryFn: () => api<Rank[]>(base + '/leaderboard'),
+    queryKey: ['ranks', id],
+    queryFn: ({ signal }) => api<Rank[]>(base + '/leaderboard', undefined, signal),
     enabled: live && showRanks,
     staleTime: Infinity,
   })
-  const messages = useQuery({
-    queryKey: ['messages'],
-    queryFn: () => api<Message[]>(base + '/chat'),
-    enabled: live,
-  })
-  return { user, history, board, messages }
+  return { user, history, board }
 }
 export type Fan = ReturnType<typeof useFan>

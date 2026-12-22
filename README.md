@@ -2,7 +2,16 @@
 
 [Open the live demo](https://krikbuzz-live-production-d758b81b.up.railway.app) · [Check API health](https://krikbuzz-live-production-d758b81b.up.railway.app/api/health)
 
-Follow an always-running India vs Australia T20, predict the next over, chat and ask about the match. The simulator creates every delivery on the server. All rounds share the match ID `demo` and a continuous sequence.
+Switch between four always-running simulated T20 internationals using the score strip above the scoreboard. On a phone, swipe the strip or tap **All matches**. Each fixture has its own players, scorecard, replay cursor, predictions, leaderboard, chat, commentary, questions and wicket alerts. A single sign-in works across the fixtures.
+
+| Fixture | Local page | Match ID | Target time between balls |
+| --- | --- | --- | --- |
+| India vs Australia | [Mumbai](http://localhost:4080/) | `demo` | 2.25 s |
+| England vs New Zealand | [London](http://localhost:4080/?match=eng-nz) | `eng-nz` | 2.25 s |
+| Pakistan vs South Africa | [Lahore](http://localhost:4080/?match=pak-sa) | `pak-sa` | 2.25 s |
+| Sri Lanka vs Bangladesh | [Colombo](http://localhost:4080/?match=sl-ban) | `sl-ban` | 2.25 s |
+
+Each fixture loops independently and keeps its sequence across rounds. The hosted demo may run an earlier release.
 
 [Architecture and walkthrough](ARCHITECTURE.md) · [HTTP and WebSocket reference](API.md) · [Release checklist](RELEASE.md)
 
@@ -57,12 +66,12 @@ The server binds to 127.0.0.1 on port 4080 by default. `npm run dev` watches bac
 
 | Area | Behavior |
 | --- | --- |
-| Live scores | Persistent scorecard, partnerships, run rates, complete current-round feed and over chart. The simulator checks a PostgreSQL time gate every 250 ms. |
+| Live scores | Persistent scorecard, partnerships, run rates, complete current-round feed and over chart. PostgreSQL gates each fixture independently. |
 | Reconnect | Native JSON WebSockets for the evaluation contract, Socket.IO for the browser. Both share ordered replay and Redis distribution. |
-| Predictions | The server advertises the next open over. Picks lock at its first delivery. Exact, adjacent and distant picks score 10, 3 and 0. History shows the latest 50 entries. Ranks span all demo rounds. |
+| Predictions | The server advertises the next open over. Picks lock at its first delivery. Exact, adjacent and distant picks score 10, 3 and 0. History shows the latest 50 entries. Ranks span all rounds of the selected match. |
 | Chat | Anyone can read the latest 60 messages. Posting requires login. A rolling ten-second limit permits five accepted messages per user across instances. Abuse returns 422. |
 | Match questions | Includes leading scorer, named batter runs, current batter, bowling leader, run rate, wickets, extras, target, previous ball and last completed over. Unknown topics are declined. |
-| AI commentary | Every ball commits with a factual line. A validated asynchronous Gemini composition can replace it. Innings end produces three highlights. |
+| AI commentary | All four fixtures use shared, validated Gemini phrase combinations. The server fills in each delivery locally and produces three highlights per innings. A factual fallback keeps the feed moving. |
 | Offline PWA | After an online visit and service worker activation, the app shell and last public scorecard survive an offline reload. Private API responses and writes stay out of the offline cache. |
 | Voice and wickets | Browser speech recognition where supported. Wicket alerts while connected use notification permission. Background delivery additionally requires VAPID, a supported push service and a signed-in fan at subscription time. |
 
@@ -72,18 +81,33 @@ Set `GEMINI_API_KEY` on the server to enable live AI. The default model is `gemi
 
 | Trigger | Input sent when enabled | Validation and fallback |
 | --- | --- | --- |
-| Delivery | One structured delivery and compatible openings and actions | Both fragments must match the supplied options. Otherwise the committed sentence remains. |
+| Commentary refresh | Approved openings, endings for all 11 delivery outcomes and recap categories | Gemini selects three distinct phrase pairs per outcome and two highlight choices for each innings type. Only validated indices are saved. |
+| Delivery | No request | The server selects a compatible pair using the ball data and inserts the actual bowler and batter. Without a valid set it uses a local line. |
 | Supported question | The question and valid phrasings of the requested statistic | Exact choice only. A missing fact or unsupported intent gets a refusal without a provider call. |
 | Chat | Only the proposed message text after local screening | The provider can veto a message. Timeouts or invalid JSON leave the local abuse filter in effect. This fallback can miss contextual abuse. |
-| Innings end | A short list of computed statements | Three distinct supported lines starting with the total, otherwise the first three facts. |
+| Innings end | No request | The final score plus two computed facts selected by the saved recap preferences, with a local fallback. |
 
-No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. Configure provider quota and billing limits. Continuous simulation can issue about 38,400 commentary requests per day at the fastest normal cadence, plus chat, questions and summaries. Quota or configuration errors trigger a short backoff. No prompt bodies or model secrets are logged.
+At 2.25 seconds per ball the four fixtures can produce 153,600 deliveries a day. One successful Gemini request supplies all four with reusable commentary and recap choices for 24 hours. The server keeps the last valid set across restarts and failed refreshes. Automatic refreshes share a limit of two attempts per rolling 24 hours with at least a minute between attempts.
+
+All model calls, including questions and moderation, share `GEMINI_REQUESTS_PER_MINUTE` (default 4) and `GEMINI_REQUESTS_PER_DAY` (default 15) across servers using the same database. These are rolling application limits. Check the [project's actual limits](https://aistudio.google.com/docs/rate-limits) and leave room for token limits and other apps using the project. Update any older explicit setting of 60 requests per minute. Setting either limit to zero or omitting the key selects local behavior. Once a limit is reached, cached commentary continues, answers use verified facts and moderation uses the local filter.
+
+No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. No prompt bodies or model secrets are logged.
 
 Development used OpenAI Codex for implementation, tests and documentation, and image generation for the fictional stadium background. Flags come from [flag-icons](https://github.com/lipis/flag-icons) under its [included license](frontend/public/flags-LICENSE.txt). The simulation is fictional. It makes no claim about a real fixture, lineup or result.
 
+## Security and upgrades
+
+Apply `npm run migrate` before starting the upgraded API and rebuild both workspaces together. The session migration requires everyone to sign in again once. An existing alert subscription keeps working. Only the original device keys can bind it to an account. Users can register up to five devices each.
+
+Set `PUBLIC_ORIGIN` explicitly in production. Use HTTPS for the browser and the Gemini endpoint. Only loopback hosts may use HTTP for local work. Set `TRUST_EDGE=1` only behind an isolated proxy that replaces `X-Real-IP`, as in Compose. Otherwise IP limits use the immediate connection address and clients behind one proxy may share a quota.
+
+Login has a limit of ten attempts per normalized email per minute in addition to the IP limit. Chat checks the five-message window in PostgreSQL before moderation and again under a user lock before saving. IP, login and moderation-attempt limits are per process and reset on restart. PostgreSQL stores the Gemini request windows, provider cooldown and commentary choices in `AiBudget`.
+
+The static build generates hashes for the inline scripts used by Next. Express and Nginx load those hashes with the matching assets. Restart the API when replacing a static export.
+
 ## Web Push
 
-Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a contact URL or mailto address) consistently across API instances. Sign in and use the bell on HTTPS or localhost. Disable alerts from the same device to unsubscribe. The backend accepts only allowlisted browser push hosts. Expired subscriptions are deleted on 404 or 410. Without this configuration the bell uses connected-tab notifications. Browser and OS permissions apply.
+Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a contact URL or mailto address) consistently across API instances. Sign in and use the bell on HTTPS or localhost. Opt in to each fixture separately. Disabling a fixture leaves the others active on the same device. Pre-existing subscriptions continue to follow only the original demo. The backend accepts only allowlisted browser push hosts. Expired subscriptions are deleted on 404 or 410. Without this configuration the bell uses connected-tab notifications. Browser and OS permissions apply.
 
 ## Verification
 

@@ -6,13 +6,18 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { Redis } from 'ioredis'
 import type { Ball, Match } from '@prisma/client'
 import { db, env, report, HttpError } from './config.js'
-import { windowFor, type State } from './cricket.js'
+import { fixtures, fixtureFor, windowFor, type State, compactScore } from './cricket.js'
+import { clientAddress, WindowLimit } from './limits.js'
+import { sessionSubject } from './auth.js'
 
 export function snapshot(m: Match) {
   const state = m.state as unknown as State
   return {
     id: m.id,
     name: m.name,
+    team1: m.team1,
+    team2: m.team2,
+    venue: fixtureFor(m.id)?.venue,
     status: m.status,
     seq: m.seq,
     innings: m.currentInnings,
@@ -27,7 +32,13 @@ export function cursor(value: unknown) {
     throw new HttpError(400, 'Invalid sequence.')
   return Number(value)
 }
-type Event = { type: string; matchId: string; seq?: number; [key: string]: unknown }
+type Event = {
+  match?: ReturnType<typeof snapshot>
+  type: string
+  matchId: string
+  seq?: number
+  [key: string]: unknown
+}
 export const asBall = (b: Ball, match?: Match): Event => ({
   ...b,
   type: 'ball',
@@ -36,6 +47,8 @@ export const asBall = (b: Ball, match?: Match): Event => ({
 // All native subscribers share one serialized delivery. The complete batting
 // and bowling tables travel in ready, and in the UI's Socket.IO snapshots.
 const frames = new WeakMap<Event, string>()
+const replayPauseBytes = 512 * 1024
+const disconnectBytes = 4 * 1024 * 1024
 function frame(event: Event) {
   const cached = frames.get(event)
   if (cached) return cached
@@ -46,16 +59,65 @@ function frame(event: Event) {
 }
 
 type Peer = {
+  matchId: string
+  resume?: (head: Match) => Promise<object>
   backlog?: () => number
   last: number
   send: (event: Event) => void
   close: () => void
   pending: Event[] | null
 }
+// A browser only needs patches for already cached balls. Replayed balls already
+// carry their latest commentary. Never publish session information to other peers.
+type ResumeOptions = {
+  since: number
+  pending: number
+  chatSince?: number
+  history: boolean
+  cookie?: string
+}
+async function browserResume(
+  head: Match,
+  { since, pending, chatSince, history, cookie }: ResumeOptions,
+) {
+  const viewer = await sessionSubject(cookie)
+  const [summary, commentary, messages, latestPick] = await Promise.all([
+    db.summary.findFirst({
+      where: { matchId: head.id },
+      orderBy: { id: 'desc' },
+      select: { round: true, innings: true, highlights: true },
+    }),
+    pending && pending <= since && since <= head.seq
+      ? db.ball.findMany({
+          where: { matchId: head.id, round: head.round, ai: true, seq: { gte: pending, lte: since } },
+          select: { seq: true, commentary: true },
+        })
+      : [],
+    chatSince === undefined
+      ? []
+      : db.chatMessage.findMany({
+          where: { matchId: head.id, id: { gt: chatSince } },
+          include: { user: { select: { id: true, name: true } } },
+          orderBy: { id: 'desc' },
+          take: 60,
+        }),
+    viewer && history
+      ? db.prediction.findFirst({
+          where: { matchId: head.id, userId: viewer },
+          orderBy: { id: 'desc' },
+          select: { id: true },
+        })
+      : null,
+  ])
+  return { summary, commentary, messages, viewer, lastPick: latestPick?.id ?? 0 }
+}
 const channel = 'krikbuzz:' + new URL(env.DATABASE_URL).pathname
 export class Hub {
   private peers = new Set<Peer>()
   private source = randomUUID()
+  // A different instance or a restart must also invalidate the cached table.
+  private rankVersions = new Map(fixtures.map((f) => [f.id, randomUUID()]))
+  private scores = new Map<string, ReturnType<typeof compactScore>>()
   private pub?: Redis
   private sub?: Redis
   private io: Server
@@ -63,22 +125,57 @@ export class Hub {
   private heartbeat: NodeJS.Timeout
   private repair: NodeJS.Timeout
   constructor(server: HTTP) {
-    const allowed = (origin?: string) => !origin || origin === env.PUBLIC_ORIGIN
+    const upgrades = new WindowLimit(180)
+    const allowed = (req: import('node:http').IncomingMessage) =>
+      (!req.headers.origin || req.headers.origin === env.PUBLIC_ORIGIN) &&
+      upgrades.allow(clientAddress(req))
     this.io = new Server(server, {
       transports: ['websocket'],
       destroyUpgrade: false,
       serveClient: false,
       maxHttpBufferSize: 2048,
-      allowRequest: (req, cb) => cb(null, allowed(req.headers.origin)),
+      allowRequest: (req, cb) => cb(null, allowed(req)),
     })
     this.io.on('connection', (socket) => {
-      const { matchId, since } = socket.handshake.query
-      if (matchId !== 'demo') return void socket.disconnect()
+      const { matchId, since, sync, pending, chatSince, history } = socket.handshake.query
+      if (typeof matchId !== 'string' || !fixtureFor(matchId)) return void socket.disconnect()
       try {
+        const last = cursor(since)
+        const firstPending = cursor(pending)
+        const chatCursor = chatSince === undefined ? undefined : cursor(chatSince)
+        if (socket.handshake.query.scores === '1') {
+          const others = [...this.scores.values()].filter((s) => s.id !== matchId)
+          socket.join(others.map((s) => 'ticker:' + s.id))
+          socket.emit('scores', others)
+        }
         const peer = this.attach(
-          cursor(since),
-          (event) => socket.emit('event', event),
+          matchId,
+          last,
+          (event) => {
+            if (socket.request.socket.writableLength > disconnectBytes)
+              return void socket.disconnect(true)
+            socket.emit('event', event)
+          },
           () => socket.disconnect(true),
+          () =>
+            socket.conn.transport.writable
+              ? socket.request.socket.writableLength
+              : Math.max(replayPauseBytes + 1, socket.request.socket.writableLength),
+          sync === '1'
+            ? async (head) => ({
+                rankVersion: this.rankVersions.get(matchId),
+                ...(await browserResume(head, {
+                  since: last,
+                  pending: firstPending,
+                  chatSince: chatCursor,
+                  history: history === '1',
+                  cookie:
+                    socket.handshake.headers.origin === env.PUBLIC_ORIGIN
+                      ? socket.handshake.headers.cookie
+                      : undefined,
+                })),
+              })
+            : undefined,
         )
         socket.on('disconnect', () => this.peers.delete(peer))
       } catch {
@@ -90,11 +187,8 @@ export class Hub {
       try {
         const url = new URL(req.url!, 'http://localhost')
         if (url.pathname === '/socket.io/') return
-        if (
-          url.pathname !== '/ws' ||
-          url.searchParams.get('matchId') !== 'demo' ||
-          !allowed(req.headers.origin)
-        )
+        const matchId = url.searchParams.get('matchId')
+        if (url.pathname !== '/ws' || !matchId || !fixtureFor(matchId) || !allowed(req))
           return socket.destroy()
         const since = cursor(url.searchParams.get('since'))
         this.raw.handleUpgrade(req, socket, head, (ws) => {
@@ -102,9 +196,10 @@ export class Hub {
           ws.on('pong', () => alive.add(ws))
           ws.on('error', () => ws.terminate())
           const peer = this.attach(
+            matchId,
             since,
             (event) => {
-              if (ws.bufferedAmount > 4 * 1024 * 1024) return ws.terminate()
+              if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
               if (ws.readyState === WebSocket.OPEN) ws.send(frame(event))
             },
             () => ws.terminate(),
@@ -126,10 +221,16 @@ export class Hub {
     this.repair = setInterval(() => this.checkHead().catch(report), 450)
   }
   async connect() {
+    for (const row of await db.match.findMany({ where: { id: { in: fixtures.map((f) => f.id) } } })) {
+      this.scores.set(row.id, compactScore(snapshot(row)))
+    }
     if (!env.REDIS_URL) return
     const options = { maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: true }
     this.pub = new Redis(env.REDIS_URL, options)
     this.sub = this.pub.duplicate()
+    this.sub.on('close', () => {
+      for (const f of fixtures) this.rankVersions.set(f.id, randomUUID())
+    })
     for (const c of [this.pub, this.sub]) c.on('error', report)
     this.sub.on('message', (_, data) => {
       try {
@@ -142,8 +243,15 @@ export class Hub {
     await Promise.all([this.pub.connect(), this.sub.connect()])
     await this.sub.subscribe(channel)
   }
-  private attach(last: number, send: Peer['send'], close: Peer['close'], backlog?: () => number) {
-    const peer: Peer = { last, send, close, backlog, pending: [] }
+  private attach(
+    matchId: string,
+    last: number,
+    send: Peer['send'],
+    close: Peer['close'],
+    backlog?: () => number,
+    resume?: Peer['resume'],
+  ) {
+    const peer: Peer = { matchId, last, send, close, backlog, pending: [], resume }
     this.peers.add(peer)
     this.replay(peer).catch((err) => {
       report(err)
@@ -152,19 +260,28 @@ export class Hub {
     return peer
   }
   private async replay(p: Peer) {
-    const head = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    const head = await db.match.findUniqueOrThrow({ where: { id: p.matchId } })
     if (p.last > head.seq) {
-      p.send({ type: 'reset', matchId: 'demo' })
+      p.send({ type: 'reset', matchId: p.matchId })
       p.last = 0
     }
     while (p.last < head.seq && this.peers.has(p)) {
-      while (this.peers.has(p) && p.backlog && p.backlog() > 512 * 1024) await wait(20)
+      // A paused peer never reaches the send-side limit check. Enforce the
+      // same ceiling before reading each page and while waiting for drain.
+      const deadline = Date.now() + 15000
+      while (this.peers.has(p) && p.backlog) {
+        const bytes = p.backlog()
+        if (bytes > disconnectBytes || Date.now() > deadline) return p.close()
+        if (bytes <= replayPauseBytes) break
+        await wait(20)
+      }
       if (!this.peers.has(p)) return
       const page = await db.ball.findMany({
-        where: { matchId: 'demo', seq: { gt: p.last, lte: head.seq } },
+        where: { matchId: p.matchId, seq: { gt: p.last, lte: head.seq } },
         orderBy: { seq: 'asc' },
         take: 250,
       })
+      if (!this.peers.has(p)) return
       if (!page.length) throw Error('Missing sequence')
       for (const row of page) {
         if (row.seq !== p.last + 1) throw Error('Non-contiguous replay')
@@ -173,7 +290,10 @@ export class Hub {
       }
     }
     if (!this.peers.has(p)) return
-    p.send({ type: 'ready', matchId: 'demo', match: snapshot(head) })
+    const sync = await p.resume?.(head)
+    p.resume = undefined
+    if (!this.peers.has(p)) return
+    p.send({ type: 'ready', matchId: p.matchId, match: snapshot(head), sync })
     const queued = p.pending!
     p.pending = null
     for (const event of queued) this.dispatch(p, event)
@@ -199,17 +319,42 @@ export class Hub {
     p.send(event)
   }
   private local(event: Event) {
-    if (event.matchId !== 'demo') return
-    for (const peer of this.peers) this.dispatch(peer, event)
+    if (!fixtureFor(event.matchId)) return
+    if (event.type === 'standings') {
+      const rankVersion = randomUUID()
+      this.rankVersions.set(event.matchId, rankVersion)
+      event = { ...event, rankVersion }
+    }
+    if (
+      event.type === 'ball' &&
+      event.match &&
+      event.match.seq > (this.scores.get(event.matchId)?.seq ?? -1)
+    ) {
+      const score = compactScore(event.match)
+      this.scores.set(score.id, score)
+      this.io.to('ticker:' + score.id).emit('scores', [score])
+    }
+    for (const peer of this.peers) if (peer.matchId === event.matchId) this.dispatch(peer, event)
   }
   private async checkHead() {
     if (!this.peers.size) return
-    const head = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
-    if (![...this.peers].some((p) => !p.pending && p.last < head.seq)) return
-    const ball = await db.ball.findUniqueOrThrow({
-      where: { matchId_seq: { matchId: 'demo', seq: head.seq } },
+    const heads = await db.match.findMany({
+      select: { id: true, seq: true },
+      where: { id: { in: fixtures.map((f) => f.id) } },
     })
-    this.local(asBall(ball, head))
+    for (const { id, seq } of heads) {
+      if (
+        !seq ||
+        (this.scores.get(id)?.seq === seq &&
+          ![...this.peers].some((p) => p.matchId === id && !p.pending && p.last < seq))
+      )
+        continue
+      const head = await db.match.findUniqueOrThrow({ where: { id } })
+      const ball = await db.ball.findUniqueOrThrow({
+        where: { matchId_seq: { matchId: id, seq: head.seq } },
+      })
+      this.local(asBall(ball, head))
+    }
   }
   publish(event: Event) {
     this.local(event)

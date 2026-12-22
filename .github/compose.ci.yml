@@ -1,0 +1,11 @@
+# Merge with the root Compose file to reuse its pinned images and health checks.
+# Only the disposable CI runner needs host access to these services.
+services:
+  db:
+    environment:
+      POSTGRES_DB: krikbuzz_test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "krik", "-d", "krikbuzz_test"]
+    ports: ["127.0.0.1:15432:5432"]
+  redis:
+    ports: ["127.0.0.1:16379:6379"]
