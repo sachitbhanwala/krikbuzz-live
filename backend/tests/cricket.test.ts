@@ -12,6 +12,9 @@ import {
 } from '../src/cricket.js'
 const play = (...sequence: Outcome[]) =>
   sequence.reduce((state, o) => deliver(state, o).state, initial())
+test('every fixture targets the original 2.25-second interval', () => {
+  for (const fixture of fixtures) assert.equal(fixture.interval, 2250, fixture.name)
+})
 test('all eight squads, chase results and round rollover retain their own fixture', () => {
   assert.equal(new Set(fixtures.flatMap((f) => f.sides.map((s) => s.name))).size, 8)
   for (const f of fixtures) {

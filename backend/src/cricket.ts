@@ -146,18 +146,12 @@ const teams = {
   },
 }
 
-function fixture(
-  id: string,
-  home: keyof typeof teams,
-  away: keyof typeof teams,
-  venue: string,
-  interval: number,
-) {
+function fixture(id: string, home: keyof typeof teams, away: keyof typeof teams, venue: string) {
   return {
     id,
     name: teams[home].name + ' vs ' + teams[away].name,
     venue,
-    interval,
+    interval: 2250,
     sides: [
       { code: home, ...teams[home] },
       { code: away, ...teams[away] },
@@ -165,10 +159,10 @@ function fixture(
   }
 }
 export const fixtures = [
-  fixture('demo', 'IND', 'AUS', 'Wankhede Stadium, Mumbai', 2250),
-  fixture('eng-nz', 'ENG', 'NZ', 'Lord’s, London', 6000),
-  fixture('pak-sa', 'PAK', 'SA', 'Gaddafi Stadium, Lahore', 7000),
-  fixture('sl-ban', 'SL', 'BAN', 'R. Premadasa Stadium, Colombo', 8000),
+  fixture('demo', 'IND', 'AUS', 'Wankhede Stadium, Mumbai'),
+  fixture('eng-nz', 'ENG', 'NZ', 'Lord’s, London'),
+  fixture('pak-sa', 'PAK', 'SA', 'Gaddafi Stadium, Lahore'),
+  fixture('sl-ban', 'SL', 'BAN', 'R. Premadasa Stadium, Colombo'),
 ]
 export type Fixture = (typeof fixtures)[number]
 export const fixtureFor = (id: unknown) => fixtures.find((f) => f.id === id)

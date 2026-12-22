@@ -7,11 +7,11 @@ Switch between four always-running simulated T20 internationals using the score 
 | Fixture | Local page | Match ID | Target time between balls |
 | --- | --- | --- | --- |
 | India vs Australia | [Mumbai](http://localhost:4080/) | `demo` | 2.25 s |
-| England vs New Zealand | [London](http://localhost:4080/?match=eng-nz) | `eng-nz` | 6 s |
-| Pakistan vs South Africa | [Lahore](http://localhost:4080/?match=pak-sa) | `pak-sa` | 7 s |
-| Sri Lanka vs Bangladesh | [Colombo](http://localhost:4080/?match=sl-ban) | `sl-ban` | 8 s |
+| England vs New Zealand | [London](http://localhost:4080/?match=eng-nz) | `eng-nz` | 2.25 s |
+| Pakistan vs South Africa | [Lahore](http://localhost:4080/?match=pak-sa) | `pak-sa` | 2.25 s |
+| Sri Lanka vs Bangladesh | [Colombo](http://localhost:4080/?match=sl-ban) | `sl-ban` | 2.25 s |
 
-Each fixture loops independently and keeps its sequence across rounds. The additional fixtures use a slower pace to limit storage growth and leave room for fan questions and moderation under the default model quota. The hosted demo may run an earlier release.
+Each fixture loops independently and keeps its sequence across rounds. The hosted demo may run an earlier release.
 
 [Architecture and walkthrough](ARCHITECTURE.md) · [HTTP and WebSocket reference](API.md) · [Release checklist](RELEASE.md)
 
@@ -86,7 +86,7 @@ Set `GEMINI_API_KEY` on the server to enable live AI. The default model is `gemi
 | Chat | Only the proposed message text after local screening | The provider can veto a message. Timeouts or invalid JSON leave the local abuse filter in effect. This fallback can miss contextual abuse. |
 | Innings end | A short list of computed statements | Three distinct supported lines starting with the total, otherwise the first three facts. |
 
-No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. Configure provider quota and billing limits. Together, the four fixtures can generate about 76,000 deliveries per day. With Gemini enabled, each can trigger a commentary request in addition to chat, questions and summaries. Quota or configuration errors trigger a short backoff. No prompt bodies or model secrets are logged.
+No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. Configure provider quota and billing limits. At the target pace the four fixtures generate about 107 deliveries per minute, or 153,600 per day. On one server this exceeds the default budget of 60 Gemini requests per minute. Once the budget is exhausted, the app uses local fallbacks until it resets. Quota or configuration errors trigger a short backoff. No prompt bodies or model secrets are logged.
 
 Development used OpenAI Codex for implementation, tests and documentation, and image generation for the fictional stadium background. Flags come from [flag-icons](https://github.com/lipis/flag-icons) under its [included license](frontend/public/flags-LICENSE.txt). The simulation is fictional. It makes no claim about a real fixture, lineup or result.
 
