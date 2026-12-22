@@ -28,7 +28,8 @@ export const env = z
     REDIS_URL: z.string().optional(),
     GEMINI_API_KEY: z.string().optional(),
     GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
-    GEMINI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(0).max(10000).default(60),
+    GEMINI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(0).max(10000).default(4),
+    GEMINI_REQUESTS_PER_DAY: z.coerce.number().int().min(0).max(10000).default(15),
     GEMINI_BASE_URL: serviceUrl.default('https://generativelanguage.googleapis.com/v1beta'),
   })
   .parse({

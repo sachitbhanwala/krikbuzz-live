@@ -14,7 +14,8 @@ import {
   type Outcome,
 } from './cricket.js'
 import { asBall, Hub, snapshot } from './hub.js'
-import { line, commentary, highlights, answer, facts, abusive } from './ai.js'
+import { highlights, answer, facts, abusive } from './ai.js'
+import { broadcast, line } from './broadcast.js'
 
 const userSelect = { id: true, name: true }
 const include = { user: { select: userSelect } }
@@ -45,8 +46,16 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
     const { state, delivery, overTotal, settle } = deliver(prev, forced)
     const { round, innings, over } = delivery
     const seq = match.seq + 1
+    const text = broadcast.render(delivery)
     const ball = await tx.ball.create({
-      data: { ...delivery, matchId, seq, createdAt: now, commentary: line(delivery) },
+      data: {
+        ...delivery,
+        matchId,
+        seq,
+        createdAt: now,
+        commentary: text ?? line(delivery),
+        ai: text !== null,
+      },
     })
     const updated = await tx.match.update({
       where,
@@ -86,8 +95,12 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
       settled: { round, innings, over, actual: overTotal, finished: state.current.finished },
     })
   }
-  void commentary(delivery)
-    .then(async (text) => {
+  // A warm book needs no extra database write or socket patch.
+  void broadcast
+    .ready()
+    .then(async () => {
+      if (ball.ai) return
+      const text = broadcast.render(delivery)
       if (!text) return
       await db.ball.update({ where: { id: ball.id }, data: { commentary: text, ai: true } })
       hub.publish({ type: 'commentary', matchId, seq: ball.seq, commentary: text })

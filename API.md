@@ -68,7 +68,7 @@ The web app also opts into Socket.IO recovery with `sync=1`. It sends the earlie
 | --- | --- |
 | ball | Includes seq, matchId, round, innings, over, ball, batter, bowler, runs, extras, extraType, legal, totalRuns, wicket, score, wickets, legalBalls, runRate, commentary, ai and createdAt. The native stream sends a compact delivery. Live Socket.IO frames for the UI additionally include the full match snapshot. |
 | ready | Replay is complete through the attached match snapshot. A reconnect may receive this before newer buffered deliveries. |
-| commentary | Validated replacement line keyed by seq. Does not advance the ball cursor. |
+| commentary | A cold-start replacement line keyed by seq. Does not advance the ball cursor. A ball with ai=true already uses a validated Gemini phrase combination and needs no patch. |
 | standings | A new fan joined the board or picks were scored or voided. In the latter case, `settled` contains `{round, innings, over, actual, finished}` for updating cached picks. |
 | chat | Newly accepted message. De-duplicate by message ID. |
 | summary | Completed innings with three highlights. |

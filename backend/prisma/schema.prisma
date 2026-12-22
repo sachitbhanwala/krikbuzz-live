@@ -126,6 +126,16 @@ model Summary {
   @@unique([matchId, round, innings])
 }
 
+// Shared by all fixtures and API replicas. No credentials, prompts or player data.
+model AiBudget {
+  id           Int        @id
+  requests     DateTime[] @default([])
+  refreshes    DateTime[] @default([])
+  blockedUntil DateTime?
+  book         Json?
+  bookAt       DateTime?
+}
+
 model PushSubscription {
   id        Int      @id @default(autoincrement())
   endpoint  String   @unique
