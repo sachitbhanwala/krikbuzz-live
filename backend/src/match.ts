@@ -2,37 +2,46 @@ import { WindowLimit } from './limits.js'
 import { notifyWicket } from './push.js'
 import type { Prisma } from '@prisma/client'
 import { db, HttpError, report } from './config.js'
-import { initial, windowFor, deliver, points, buckets, type State, type Outcome } from './cricket.js'
+import {
+  fixtures,
+  fixtureFor,
+  initial,
+  windowFor,
+  deliver,
+  points,
+  buckets,
+  type State,
+  type Outcome,
+} from './cricket.js'
 import { asBall, Hub, snapshot } from './hub.js'
 import { line, commentary, highlights, answer, facts, abusive } from './ai.js'
 
-const matchId = 'demo'
-const where = { id: matchId }
 const userSelect = { id: true, name: true }
 const include = { user: { select: userSelect } }
 export async function bootstrap() {
-  await db.match.upsert({
-    where,
-    update: { status: 'live' },
-    create: {
-      ...where,
-      name: 'India vs Australia',
-      team1: 'India',
-      team2: 'Australia',
-      state: initial(),
-    },
-  })
+  for (const f of fixtures) {
+    const [home, away] = f.sides
+    await db.match.upsert({
+      where: { id: f.id },
+      update: { status: 'live' },
+      create: { id: f.id, name: f.name, team1: home.name, team2: away.name, state: initial(1, f) },
+    })
+  }
 }
-async function lock(tx: Prisma.TransactionClient) {
+async function lock(tx: Prisma.TransactionClient, matchId: string) {
+  const where = { id: matchId }
   await tx.$queryRaw`SELECT id FROM "Match" WHERE id = ${matchId} FOR UPDATE`
   const match = await tx.match.findUniqueOrThrow({ where })
   return { match, state: match.state as unknown as State }
 }
-export async function tick(hub: Hub, manual = false, forced?: Outcome) {
+export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId = 'demo') {
+  const where = { id: matchId }
+  const fixture = fixtureFor(matchId)
+  if (!fixture) throw new HttpError(404, 'Match not found.')
   const committed = await db.$transaction(async (tx) => {
-    const { state: prev, match } = await lock(tx)
+    const { state: prev, match } = await lock(tx, matchId)
     const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
-    if (!manual && match.seq && now.getTime() - match.lastAt.getTime() < 2250) return null
+    if (!manual && match.seq && now.getTime() - match.lastAt.getTime() < fixture.interval) return null
     const { state, delivery, overTotal, settle } = deliver(prev, forced)
     const { round, innings, over } = delivery
     const seq = match.seq + 1
@@ -96,25 +105,39 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome) {
   return event
 }
 export function simulate(hub: Hub) {
-  let busy = false
-  const check = async () => {
-    if (busy) return
-    busy = true
-    try {
-      await tick(hub)
-    } catch (error) {
-      report(error)
-    } finally {
-      busy = false
+  // One timer per fixture. PostgreSQL still arbitrates concurrent replicas.
+  let stopped = false
+  const timers = new Map<string, NodeJS.Timeout>()
+  for (const { id, interval } of fixtures) {
+    const check = async () => {
+      let delay = 250
+      try {
+        if (await tick(hub, false, undefined, id)) delay = interval
+        else {
+          const { lastAt } = await db.match.findUniqueOrThrow({
+            where: { id },
+            select: { lastAt: true },
+          })
+          delay = Math.max(250, Math.min(interval, lastAt.getTime() + interval - Date.now()))
+        }
+      } catch (error) {
+        report(error)
+      }
+      if (!stopped) timers.set(id, setTimeout(check, delay))
     }
+    void check()
   }
-  void check()
-  return setInterval(check, 250)
+  return () => {
+    stopped = true
+    for (const timer of timers.values()) clearTimeout(timer)
+  }
 }
 export async function matches() {
-  return [snapshot(await db.match.findUniqueOrThrow({ where }))]
+  const rows = await db.match.findMany({ where: { id: { in: fixtures.map((f) => f.id) } } })
+  return fixtures.map((f) => snapshot(rows.find((row) => row.id === f.id)!))
 }
-export async function centre() {
+export async function centre(matchId: string) {
+  const where = { id: matchId }
   return db.$transaction(
     async (tx) => {
       const match = await tx.match.findUniqueOrThrow({ where })
@@ -129,11 +152,12 @@ export async function centre() {
   )
 }
 export async function predict(
+  matchId: string,
   userId: string,
   input: { round?: number; innings: number; over: number; bucket: string },
 ) {
   return db.$transaction(async (tx) => {
-    const { state } = await lock(tx)
+    const { state } = await lock(tx, matchId)
     const next = windowFor(state)
     if (
       input.over !== next.over ||
@@ -150,10 +174,10 @@ export async function predict(
     return { pick, joined: !existing }
   })
 }
-export function history(userId: string) {
+export function history(matchId: string, userId: string) {
   return db.prediction.findMany({ where: { userId, matchId }, orderBy: { id: 'desc' }, take: 50 })
 }
-export async function board() {
+export async function board(matchId: string) {
   return db.$queryRaw`SELECT u.id AS "userId", u.name, COALESCE(SUM(p.points),0)::int AS points,
   COUNT(*) FILTER(WHERE p.points=10)::int AS correct, COUNT(p.points)::int AS total,
   COALESCE(ROUND(100.0 * COUNT(*) FILTER(WHERE p.points=10) / NULLIF(COUNT(p.points),0)),0)::int AS accuracy,
@@ -161,13 +185,13 @@ export async function board() {
   FROM "Prediction" p JOIN "User" u ON p."userId"=u.id
   WHERE p."matchId"=${matchId} AND NOT p.void GROUP BY u.id ORDER BY rank`
 }
-export async function messages() {
+export async function messages(matchId: string) {
   return (
     await db.chatMessage.findMany({ where: { matchId }, include, orderBy: { id: 'desc' }, take: 60 })
   ).reverse()
 }
 const moderationAttempts = new WindowLimit(10, 10000)
-export async function post(hub: Hub, userId: string, text: string) {
+export async function post(hub: Hub, matchId: string, userId: string, text: string) {
   // Limit attempts (including blocked messages) before any provider work.
   // Still enforce the exact delivery limit under the user lock after moderation.
   if (!moderationAttempts.allow(userId)) throw new HttpError(429, 'Try again shortly.')
@@ -190,7 +214,8 @@ export async function post(hub: Hub, userId: string, text: string) {
   hub.publish({ type: 'chat', matchId, message })
   return message
 }
-export async function ask(question: string) {
+export async function ask(matchId: string, question: string) {
+  const where = { id: matchId }
   const match = await db.match.findUniqueOrThrow({ where })
   const state = match.state as unknown as State
   const last = await db.ball.findUnique({ where: { matchId_seq: { matchId, seq: match.seq } } })

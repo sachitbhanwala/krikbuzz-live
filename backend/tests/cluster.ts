@@ -42,6 +42,7 @@ try {
     assert.ok(ok, 'Server did not start')
   }
   const head = async () => (await (await fetch(target[0] + '/api/matches')).json())[0].seq
+  const starts = await (await fetch(target[0] + '/api/matches')).json()
   const start = await head()
   const test = spawn(process.execPath, ['--import', 'tsx', 'backend/tests/load.ts'], {
     env: { ...process.env, TARGET: target.join(','), CLIENTS: '50', BALLS: '6' },
@@ -51,6 +52,13 @@ try {
   assert.equal(code, 0)
   const { balls } = await (await fetch(target[1] + '/api/matches/demo/balls?since=' + start)).json()
   assert.ok(balls.length >= 6)
+  const ends = await (await fetch(target[1] + '/api/matches')).json()
+  assert.equal(ends.length, 4)
+  for (const m of ends) {
+    const before = starts.find((s: { id: string }) => s.id === m.id)
+    assert.ok(m.seq > before.seq, m.name + ' advanced across replicas')
+    console.log(m.name, m.seq - before.seq, 'deliveries')
+  }
   const gaps = balls
     .slice(1)
     .map(

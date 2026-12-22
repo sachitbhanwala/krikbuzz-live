@@ -1,36 +1,177 @@
-export const teams = ['India', 'Australia']
-const squads = [
-  [
-    'Rohit Sharma',
-    'Shubman Gill',
-    'Virat Kohli',
-    'Suryakumar Yadav',
-    'Rishabh Pant',
-    'Hardik Pandya',
-    'Ravindra Jadeja',
-    'Axar Patel',
-    'Kuldeep Yadav',
-    'Jasprit Bumrah',
-    'Arshdeep Singh',
-  ],
-  [
-    'Travis Head',
-    'David Warner',
-    'Mitchell Marsh',
-    'Glenn Maxwell',
-    'Steve Smith',
-    'Josh Inglis',
-    'Marcus Stoinis',
-    'Pat Cummins',
-    'Mitchell Starc',
-    'Adam Zampa',
-    'Josh Hazlewood',
-  ],
+// Simulated XIs. Rotation entries index the five bowlers in each XI.
+const teams = {
+  IND: {
+    name: 'India',
+    flag: '/in.svg',
+    rotation: [9, 10, 5, 8, 6],
+    players: [
+      'Rohit Sharma',
+      'Shubman Gill',
+      'Virat Kohli',
+      'Suryakumar Yadav',
+      'Rishabh Pant',
+      'Hardik Pandya',
+      'Ravindra Jadeja',
+      'Axar Patel',
+      'Kuldeep Yadav',
+      'Jasprit Bumrah',
+      'Arshdeep Singh',
+    ],
+  },
+  AUS: {
+    name: 'Australia',
+    flag: '/au.svg',
+    rotation: [8, 10, 7, 9, 6],
+    players: [
+      'Travis Head',
+      'David Warner',
+      'Mitchell Marsh',
+      'Glenn Maxwell',
+      'Steve Smith',
+      'Josh Inglis',
+      'Marcus Stoinis',
+      'Pat Cummins',
+      'Mitchell Starc',
+      'Adam Zampa',
+      'Josh Hazlewood',
+    ],
+  },
+  ENG: {
+    name: 'England',
+    flag: '/gb-eng.svg',
+    rotation: [8, 10, 7, 9, 6],
+    players: [
+      'Phil Salt',
+      'Jos Buttler',
+      'Will Jacks',
+      'Harry Brook',
+      'Liam Livingstone',
+      'Jamie Smith',
+      'Sam Curran',
+      'Chris Jordan',
+      'Jofra Archer',
+      'Adil Rashid',
+      'Mark Wood',
+    ],
+  },
+  NZ: {
+    name: 'New Zealand',
+    flag: '/nz.svg',
+    rotation: [10, 8, 7, 9, 6],
+    players: [
+      'Devon Conway',
+      'Finn Allen',
+      'Kane Williamson',
+      'Daryl Mitchell',
+      'Glenn Phillips',
+      'Mark Chapman',
+      'Mitchell Santner',
+      'James Neesham',
+      'Lockie Ferguson',
+      'Ish Sodhi',
+      'Trent Boult',
+    ],
+  },
+  PAK: {
+    name: 'Pakistan',
+    flag: '/pk.svg',
+    rotation: [8, 10, 9, 7, 6],
+    players: [
+      'Mohammad Rizwan',
+      'Babar Azam',
+      'Saim Ayub',
+      'Fakhar Zaman',
+      'Usman Khan',
+      'Iftikhar Ahmed',
+      'Shadab Khan',
+      'Imad Wasim',
+      'Shaheen Afridi',
+      'Haris Rauf',
+      'Naseem Shah',
+    ],
+  },
+  SA: {
+    name: 'South Africa',
+    flag: '/za.svg',
+    rotation: [8, 10, 6, 9, 7],
+    players: [
+      'Quinton de Kock',
+      'Reeza Hendricks',
+      'Aiden Markram',
+      'Tristan Stubbs',
+      'Heinrich Klaasen',
+      'David Miller',
+      'Marco Jansen',
+      'Keshav Maharaj',
+      'Kagiso Rabada',
+      'Tabraiz Shamsi',
+      'Anrich Nortje',
+    ],
+  },
+  SL: {
+    name: 'Sri Lanka',
+    flag: '/lk.svg',
+    rotation: [8, 10, 7, 9, 6],
+    players: [
+      'Pathum Nissanka',
+      'Kusal Mendis',
+      'Kusal Perera',
+      'Kamindu Mendis',
+      'Charith Asalanka',
+      'Dasun Shanaka',
+      'Wanindu Hasaranga',
+      'Maheesh Theekshana',
+      'Dushmantha Chameera',
+      'Matheesha Pathirana',
+      'Nuwan Thushara',
+    ],
+  },
+  BAN: {
+    name: 'Bangladesh',
+    flag: '/bd.svg',
+    rotation: [8, 10, 6, 9, 7],
+    players: [
+      'Litton Das',
+      'Tanzid Hasan',
+      'Najmul Hossain Shanto',
+      'Towhid Hridoy',
+      'Shakib Al Hasan',
+      'Mahmudullah',
+      'Mahedi Hasan',
+      'Rishad Hossain',
+      'Taskin Ahmed',
+      'Mustafizur Rahman',
+      'Tanzim Hasan Sakib',
+    ],
+  },
+}
+
+function fixture(
+  id: string,
+  home: keyof typeof teams,
+  away: keyof typeof teams,
+  venue: string,
+  interval: number,
+) {
+  return {
+    id,
+    name: teams[home].name + ' vs ' + teams[away].name,
+    venue,
+    interval,
+    sides: [
+      { code: home, ...teams[home] },
+      { code: away, ...teams[away] },
+    ],
+  }
+}
+export const fixtures = [
+  fixture('demo', 'IND', 'AUS', 'Wankhede Stadium, Mumbai', 2250),
+  fixture('eng-nz', 'ENG', 'NZ', 'Lord’s, London', 6000),
+  fixture('pak-sa', 'PAK', 'SA', 'Gaddafi Stadium, Lahore', 7000),
+  fixture('sl-ban', 'SL', 'BAN', 'R. Premadasa Stadium, Colombo', 8000),
 ]
-const rotations = [
-  [9, 10, 5, 8, 6],
-  [8, 10, 7, 9, 6],
-]
+export type Fixture = (typeof fixtures)[number]
+export const fixtureFor = (id: unknown) => fixtures.find((f) => f.id === id)
 export type Outcome = 0 | 1 | 2 | 3 | 4 | 6 | 'W' | 'Wd' | 'Nb' | 'B' | 'Lb'
 export const buckets = ['0-5', '6-10', '11+'] as const
 export function points(bucket: string, total: number) {
@@ -57,11 +198,11 @@ export function rate(runs: number, balls: number) {
   return balls ? Number(((runs * 6) / balls).toFixed(2)) : 0
 }
 
-function newCard(team: number) {
+function newCard(team: number, { sides }: Fixture) {
   const fielding = 1 - team
   return {
-    team: teams[team],
-    fielding: teams[fielding],
+    team: sides[team].name,
+    fielding: sides[fielding].name,
     score: 0,
     wickets: 0,
     legalBalls: 0,
@@ -76,9 +217,9 @@ function newCard(team: number) {
     started: false,
     freeHit: false,
     finished: false,
-    bat: squads[team].map((name) => ({ name, runs: 0, balls: 0, fours: 0, sixes: 0, out: '' })),
-    bowl: rotations[fielding].map((i) => ({
-      name: squads[fielding][i],
+    bat: sides[team].players.map((name) => ({ name, runs: 0, balls: 0, fours: 0, sixes: 0, out: '' })),
+    bowl: sides[fielding].rotation.map((i) => ({
+      name: sides[fielding].players[i],
       runs: 0,
       balls: 0,
       wickets: 0,
@@ -87,14 +228,34 @@ function newCard(team: number) {
   }
 }
 export type Card = ReturnType<typeof newCard>
-export function initial(round = 1) {
-  return { round, innings: 1, current: newCard(0), first: null as Card | null, result: '' }
+export function initial(round = 1, fixture = fixtures[0]) {
+  return {
+    fixtureId: fixture.id,
+    round,
+    innings: 1,
+    current: newCard(0, fixture),
+    first: null as Card | null,
+    result: '',
+  }
 }
 export type State = ReturnType<typeof initial>
+// The score strip only needs public innings totals for the other fixtures.
+export function compactScore({ id, seq, state }: { id: string; seq: number; state: State }) {
+  const score = (c: Card) => ({ score: c.score, wickets: c.wickets, legalBalls: c.legalBalls })
+  return {
+    id,
+    seq,
+    first: score(state.first ?? state.current),
+    second: state.first ? score(state.current) : null,
+  }
+}
 function advance(state: State) {
   if (!state.current.finished) return state
-  if (state.first) return initial(state.round + 1)
-  return { ...state, innings: 2, first: state.current, current: newCard(1) }
+  // Pre-catalogue demo snapshots have no fixtureId.
+  const fixture = fixtureFor(state.fixtureId ?? 'demo')
+  if (!fixture) throw Error('Unknown fixture')
+  if (state.first) return initial(state.round + 1, fixture)
+  return { ...state, innings: 2, first: state.current, current: newCard(1, fixture) }
 }
 // First delivery (even a wide) closes that over. During over 20 open the next innings.
 export function windowFor(state: State) {
@@ -164,8 +325,8 @@ export function deliver(previous: State, forced?: Outcome) {
       diff === 0
         ? 'Match tied'
         : diff > 0
-          ? 'India win by ' + diff + ' run' + (diff === 1 ? '' : 's')
-          : 'Australia win by ' + (10 - c.wickets) + ' wicket' + (c.wickets === 9 ? '' : 's')
+          ? state.first.team + ' win by ' + diff + ' run' + (diff === 1 ? '' : 's')
+          : c.team + ' win by ' + (10 - c.wickets) + ' wicket' + (c.wickets === 9 ? '' : 's')
   }
   const delivery = {
     round: state.round,

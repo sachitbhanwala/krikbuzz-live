@@ -19,7 +19,7 @@ import { buckets } from '../../backend/src/cricket'
 import {
   api,
   ApiError,
-  base,
+  useFixture,
   errorText,
   mergeMessages,
   type WindowPick,
@@ -31,6 +31,7 @@ import {
 import { Avatar, Button } from './ui'
 type Props = { fan: Fan; login: () => void; toast: (msg: string) => void; online: boolean }
 export function Predict({ next, fan, login, toast, online }: Props & { next: WindowPick }) {
+  const { id, base, sides } = useFixture()
   const [selected, set] = useState('')
   const [info, help] = useState(false)
   const [busy, working] = useState(false)
@@ -48,7 +49,7 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
     fail('')
     try {
       const saved = await api<Prediction>(base + '/predictions', { ...next, bucket: selected })
-      client.setQueryData<Prediction[]>(['picks', fan.user.id], (old = []) => [
+      client.setQueryData<Prediction[]>(['picks', id, fan.user.id], (old = []) => [
         saved,
         ...old.filter((p) => p.id !== saved.id),
       ])
@@ -85,7 +86,7 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
       )}
       <p>
         How many runs in <b>over {next.over}</b>?{' '}
-        <span className="teamTag">{next.innings === 1 ? 'IND' : 'AUS'}</span>
+        <span className="teamTag">{sides[next.innings - 1].code}</span>
       </p>
       <div className="choices" role="group" aria-label="Runs in next over">
         {buckets.map((v) => (
@@ -133,6 +134,7 @@ export function Predict({ next, fan, login, toast, online }: Props & { next: Win
   )
 }
 export function HistoryList({ fan, login }: Props) {
+  const { sides } = useFixture()
   const { history, user } = fan
   return (
     <section className="card">
@@ -159,7 +161,7 @@ export function HistoryList({ fan, login }: Props) {
           <div className="pick" key={p.id}>
             <div>
               <b>
-                {p.innings === 1 ? 'IND' : 'AUS'} · Over {p.over}
+                {sides[p.innings - 1].code} · Over {p.over}
               </b>
               <small>
                 Match {p.round} · Picked {p.bucket} runs
@@ -226,6 +228,7 @@ export function Ranks({ fan }: { fan: Fan }) {
   )
 }
 export function Chat({ fan, login, online, large = false }: Props & { large?: boolean }) {
+  const { id, base } = useFixture()
   const [message, set] = useState(''),
     [error, fail] = useState(''),
     [busy, work] = useState(false)
@@ -245,13 +248,13 @@ export function Chat({ fan, login, online, large = false }: Props & { large?: bo
     return () => observer.disconnect()
   }, [visible])
   const messages = useQuery({
-    queryKey: ['messages'],
+    queryKey: ['messages', id],
     enabled: visible && online,
     staleTime: Infinity,
     queryFn: async () => {
       const history = await api<Message[]>(base + '/chat')
       // Preserve messages that arrived by socket while the initial request was in flight.
-      return mergeMessages(history, client.getQueryData<Message[]>(['messages']) ?? [])
+      return mergeMessages(history, client.getQueryData<Message[]>(['messages', id]) ?? [])
     },
   })
   const list = messages.data ?? []
@@ -268,7 +271,7 @@ export function Chat({ fan, login, online, large = false }: Props & { large?: bo
     fail('')
     try {
       const result = await api<Message>(base + '/chat', { text: message })
-      client.setQueryData<Message[]>(['messages'], (prev) => mergeMessages(prev, [result]))
+      client.setQueryData<Message[]>(['messages', id], (prev) => mergeMessages(prev, [result]))
       set('')
     } catch (e) {
       fail(errorText(e))
@@ -350,6 +353,7 @@ type SpeechWindow = Window & {
 }
 export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   const client = useQueryClient()
+  const { id, base } = useFixture()
   const [question, set] = useState(''),
     [pending, work] = useState(false),
     [listening, listen] = useState(false)
@@ -372,7 +376,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     fail('')
     try {
       const { answer } = await client.fetchQuery({
-        queryKey: ['ask', delivery, q.trim().toLowerCase().replace(/\s+/g, ' ')],
+        queryKey: ['ask', id, delivery, q.trim().toLowerCase().replace(/\s+/g, ' ')],
         queryFn: () => api<{ answer: string }>(base + '/ask', { question: q }),
         retry: false,
         staleTime: Infinity,
@@ -471,6 +475,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   )
 }
 export function Account({ user, finish }: { user: User | null; finish: (message: string) => void }) {
+  const { id } = useFixture()
   const [signup, mode] = useState(false),
     [error, fail] = useState(''),
     [pending, work] = useState(false)
@@ -489,7 +494,7 @@ export function Account({ user, finish }: { user: User | null; finish: (message:
         finish('Signed out')
       } else {
         const result = await api<{ user: User }>('/api/auth/' + (signup ? 'signup' : 'login'), body)
-        if (signup) client.setQueryData(['picks', result.user.id], [])
+        if (signup) client.setQueryData(['picks', id, result.user.id], [])
         client.setQueryData(['user'], result.user)
         finish('Welcome, ' + result.user.name)
       }

@@ -1,6 +1,6 @@
 # HTTP and WebSocket reference
 
-All paths share one origin. Send JSON and `Content-Type: application/json` on POSTs. Protected routes accept `Authorization: Bearer <token>` or the same-origin HttpOnly session cookie. The demo has a single match. Replace `:id` with `demo`.
+All paths share one origin. Send JSON and `Content-Type: application/json` on POSTs. Protected routes accept `Authorization: Bearer <token>` or the same-origin HttpOnly session cookie. Use `GET /api/matches` to discover the live fixtures. Replace `:id` with `demo`, `eng-nz`, `pak-sa` or `sl-ban`. The original `demo` remains first. Unknown match IDs return 404. Each delivery cursor belongs to a single match.
 
 ## HTTP
 
@@ -11,7 +11,7 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 | POST /api/auth/login | Public | 200 and `{token,user}` for `{email,password}` |
 | GET /api/auth/me | Signed in | 200 and `{user}` |
 | POST /api/auth/logout | Browser or bearer | 204, revokes this session and clears its matching browser cookie |
-| GET /api/matches | Public | 200, array of snapshots |
+| GET /api/matches | Public | 200, array of snapshots with `id`, `name`, `team1`, `team2`, `venue`, `seq`, `state` and `next` |
 | GET /api/matches/:id | Public | 200 and `{match,balls,summary}` for current round and most recent recap |
 | GET /api/matches/:id/balls?since=123 | Public | 200 and `{"balls":[...]}`, exclusive cursor in ascending order, across rounds |
 | POST /api/matches/:id/predictions | Signed in | 201, created pick for the advertised next over |
@@ -23,7 +23,7 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 | POST /api/matches/:id/simulate | Admin | 200, one immediate simulated ball. No score input accepted. |
 | GET /api/matches/:id/alerts | Public | 200 and `{publicKey}`, null if Web Push is off |
 | POST /api/matches/:id/alerts | Signed in | 204 for a browser PushSubscription JSON document, up to five devices per account |
-| POST /api/matches/:id/alerts/remove | Subscription holder | 204, removes only a subscription matching the endpoint and both device keys |
+| POST /api/matches/:id/alerts/remove | Subscription holder | Requires endpoint and both keys. Returns 200 with `{remaining}` when other fixtures still use the device, otherwise 204 |
 
 User objects contain id, name, email and role. Email addresses are trimmed and lowercased. Passwords are bcrypt-hashed. Each login creates a seven-day session. Logout invalidates the token for that session everywhere, including any bearer copy. Other sessions remain valid. When both credentials are present the bearer takes precedence. Cookie-authenticated writes require the configured browser Origin. The browser never stores a bearer token in local storage.
 
@@ -59,6 +59,8 @@ socket.onmessage = ({ data }) => {
 ```
 
 For an initial visit, load the current snapshot first and start the socket at its sequence to avoid replaying historical rounds. Reconnect from the last **applied** sequence.
+
+Each connection receives the selected fixture's events. The browser requests `scores=1` on the same socket to receive a separate `scores` event with compact public totals for the other fixtures, initially as a list and subsequently as individual updates in one-element arrays. The open fixture's total comes from its normal feed. The native WebSocket contract is unchanged.
 
 The web app also opts into Socket.IO recovery with `sync=1`. It sends the earliest ball that still has fallback commentary as `pending`, the last chat ID as `chatSince` after loading chat, and `history=1` when it has cached picks. The first `ready.sync` on that connection includes the latest recap, updated lines, up to 60 newer messages and a ranking version. The verified session cookie identifies the viewer. Only that socket receives the viewer ID and, when requested, the latest pick ID. Regular HTTP authorization still applies to profile and prediction data.
 

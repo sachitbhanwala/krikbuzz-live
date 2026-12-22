@@ -14,7 +14,7 @@ const { db } = await import('../src/config.js')
 const { createApp } = await import('../src/app.js')
 const { createAdmin } = await import('../src/auth.js')
 const { tick } = await import('../src/match.js')
-const { initial, deliver } = await import('../src/cricket.js')
+const { initial, deliver, fixtures } = await import('../src/cricket.js')
 async function until(check: () => boolean, timeout = 3000) {
   const end = Date.now() + timeout
   while (!check()) {
@@ -52,8 +52,8 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.equal(res.status, status, path + ' ' + (result.error || ''))
     return result
   }
-  function listen(since: number, base = other) {
-    const ws = new WebSocket(base.replace('http', 'ws') + '/ws?matchId=demo&since=' + since)
+  function listen(since: number, base = other, matchId = 'demo') {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/ws?matchId=' + matchId + '&since=' + since)
     sockets.push(ws)
     const events: any[] = []
     ws.on('message', (data) => events.push(JSON.parse(data.toString())))
@@ -67,7 +67,15 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
   })
   await t.test('health, match, invalid id and cursor', async () => {
     assert.deepEqual(await request('/api/health'), { status: 'ok' })
-    assert.equal((await request('/api/matches'))[0].id, 'demo')
+    const matches = await request('/api/matches')
+    assert.deepEqual(
+      matches.map((m: { id: string }) => m.id),
+      ['demo', 'eng-nz', 'pak-sa', 'sl-ban'],
+    )
+    for (const m of matches) {
+      assert.equal((await request('/api/matches/' + m.id)).match.name, m.team1 + ' vs ' + m.team2)
+      assert.ok(m.venue)
+    }
     await request('/api/matches/unknown/balls', undefined, '', 404)
     await request(api + '/balls?since=-1', undefined, '', 400)
   })
@@ -89,6 +97,64 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
   })
   const client = listen(start)
   await until(() => client.events.some((e) => e.type === 'ready'))
+  await t.test(
+    'separate feeds, replay, standings, chat, answers and admin controls for each match',
+    async () => {
+      const f = fixtures[1],
+        path = '/api/matches/' + f.id
+      const { match } = await request(path)
+      const round = match.round + 1
+      await db.match.update({
+        where: { id: f.id },
+        data: { round, state: initial(round, f), currentInnings: 1 },
+      })
+      const feed = listen(match.seq, other, f.id)
+      await until(() => feed.events.some((e) => e.type === 'ready'))
+      await request(path + '/simulate', {}, token, 403)
+      await request(path + '/predictions', { innings: 1, over: 1, bucket: '0-5' }, token, 201)
+      const text = 'England ' + randomUUID()
+      await request(path + '/chat', { text }, adminToken, 201)
+      await tick(a.hub, true, 4, f.id)
+      for (let i = 0; i < 5; i++) await tick(a.hub, true, 0, f.id)
+      await until(() => feed.events.some((e) => e.type === 'standings' && e.settled))
+      assert.equal(feed.events.filter((e) => e.type === 'chat' && e.message.text === text).length, 1)
+      assert.ok(feed.events.every((e) => e.matchId === f.id))
+      assert.equal(
+        (await request(path + '/leaderboard')).find((row: any) => row.userId === users[0]).points,
+        10,
+      )
+      assert.equal((await request(path + '/predictions', undefined, token))[0].actual, 4)
+      assert.equal((await request(api + '/predictions', undefined, token)).length, 0)
+      assert.equal(
+        (await request(api + '/chat')).some((row: any) => row.text === text),
+        false,
+      )
+      assert.equal(
+        (await request(api + '/leaderboard')).some((row: any) => row.userId === users[0]),
+        false,
+      )
+      assert.match(
+        (await request(path + '/ask', { question: 'Who is the top scorer?' })).answer,
+        /Phil Salt.*4 runs/,
+      )
+      const since = match.seq + 3
+      const replay = listen(since, other, f.id)
+      await until(() => replay.events.some((e) => e.type === 'ready'))
+      assert.deepEqual(replay.seqs(), [since + 1, since + 2, since + 3])
+      const missed = (await request(path + '/balls?since=' + since)).balls
+      assert.deepEqual(
+        missed.map((b: any) => b.seq),
+        replay.seqs(),
+      )
+      assert.ok(missed.every((b: any) => b.matchId === f.id))
+      const extra = await request(path + '/simulate', {}, adminToken)
+      assert.equal(extra.matchId, f.id)
+      assert.equal((await request(api)).match.seq, start)
+      assert.ok(client.events.every((e) => e.matchId === 'demo'))
+      replay.ws.terminate()
+      feed.ws.terminate()
+    },
+  )
   await t.test('duplicate race, illegal opener locks, points and live standings', async () => {
     const input = { innings: 1, over: 1, bucket: '0-5' }
     await request(api + '/predictions', { ...input, bucket: 'bad' }, token, 400)

@@ -117,6 +117,13 @@ test('account and device protection', { timeout: 20000 }, async (t) => {
     assert.equal(await register(''), 204)
     assert.equal(await register(''), 204)
     assert.equal(await register('', other.token), 409)
+    const otherMatch = 'matches/pak-sa/alerts'
+    assert.equal((await post(otherMatch, { endpoint, keys }, bearer(next.token))).status, 204)
+    const device = () => db.pushSubscription.findUniqueOrThrow({ where: { endpoint } })
+    assert.deepEqual((await device()).matchIds, ['demo', 'pak-sa'])
+    const removed = await post(otherMatch + '/remove', { endpoint, keys })
+    assert.deepEqual(await removed.json(), { remaining: 1 })
+    assert.deepEqual((await device()).matchIds, ['demo'])
     await post(path + '/remove', { endpoint, keys: { ...keys, p256dh: generateVAPIDKeys().publicKey } })
     assert.equal(await count(), 1)
     const results = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((s) => register(s)))
@@ -150,7 +157,12 @@ test('account and device protection', { timeout: 20000 }, async (t) => {
         [endpoints[1], 503],
         [endpoints[20], 410],
       ])
-      const ball = { batter: 'Asha', commentary: 'Caught!', seq: 42 }
+      const ball = { matchId: 'demo', batter: 'Asha', commentary: 'Caught!', seq: 42 }
+      await notifyWicket({ ...ball, matchId: 'eng-nz' }, async ({ endpoint }) => {
+        if (endpoint.startsWith(prefix)) attempts.push(endpoint)
+        return { statusCode: 201, body: '', headers: {} }
+      })
+      assert.equal(attempts.length, 0, 'demo devices should not receive England wickets')
       const errors = t.mock.method(console, 'error', () => {})
       await notifyWicket(ball, async ({ endpoint }) => {
         if (endpoint.startsWith(prefix)) attempts.push(endpoint)

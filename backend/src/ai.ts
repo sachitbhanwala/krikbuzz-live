@@ -180,10 +180,11 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
     over: lastOver === null ? null : 'The last completed over went for ' + lastOver + ' runs.',
     delivery: last ? line(last) : null,
     score: c.team + ' are ' + c.score + '/' + c.wickets + ' after ' + overs(c.legalBalls) + ' overs.',
-    target: state.first ? 'Australia’s target is ' + (state.first.score + 1) + '.' : null,
+    target: state.first ? c.team + '’s target is ' + (state.first.score + 1) + '.' : null,
     need:
       state.first && !c.finished
-        ? 'Australia need ' +
+        ? c.team +
+          ' need ' +
           (state.first.score + 1 - c.score) +
           ' runs from ' +
           (120 - c.legalBalls) +

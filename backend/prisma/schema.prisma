@@ -129,6 +129,7 @@ model Summary {
 model PushSubscription {
   id        Int      @id @default(autoincrement())
   endpoint  String   @unique
+  matchIds  String[] @default(["demo"])
   userId    String?
   user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   auth      String

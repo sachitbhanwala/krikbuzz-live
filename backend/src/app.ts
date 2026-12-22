@@ -11,7 +11,7 @@ import { db, env, HttpError, report } from './config.js'
 import { ipLimit } from './limits.js'
 import { auth, currentUser } from './auth.js'
 import { Hub, cursor } from './hub.js'
-import { buckets } from './cricket.js'
+import { buckets, fixtureFor } from './cricket.js'
 import { subscribe, unsubscribe, publicKey } from './push.js'
 import * as match from './match.js'
 
@@ -90,18 +90,31 @@ export async function createApp(automatic = true) {
     res.json(await match.matches())
   })
   const router = express.Router()
-  app.use('/api/matches/demo', router)
+  app.use(
+    '/api/matches/:matchId',
+    (req, res, next) => {
+      const fixture = fixtureFor(req.params.matchId)
+      if (!fixture) throw new HttpError(404, 'Match not found.')
+      res.locals.matchId = fixture.id
+      next()
+    },
+    router,
+  )
   router.get('/', async (_, res) => {
-    res.json(await match.centre())
+    res.json(await match.centre(res.locals.matchId))
   })
   router.get('/balls', ipLimit(60), async (req, res) => {
     let after = cursor(req.query.since)
-    const head = (await match.matches())[0].seq
+    const { matchId } = res.locals
+    const { seq: head } = await db.match.findUniqueOrThrow({
+      where: { id: matchId },
+      select: { seq: true },
+    })
     res.type('json').write('{"balls":[')
     let separator = ''
     while (after < head && !res.destroyed) {
       const rows = await db.ball.findMany({
-        where: { matchId: 'demo', seq: { gt: after, lte: head } },
+        where: { matchId, seq: { gt: after, lte: head } },
         orderBy: { seq: 'asc' },
         take: 500,
       })
@@ -128,40 +141,45 @@ export async function createApp(automatic = true) {
   })
   router.post('/alerts', ipLimit(40), async (req, res) => {
     const user = await currentUser(req)
-    await subscribe(user.id, req.body)
+    await subscribe(user.id, req.body, res.locals.matchId)
     res.sendStatus(204)
   })
   router.post('/alerts/remove', ipLimit(40), async (req, res) => {
-    await unsubscribe(req.body)
-    res.sendStatus(204)
+    const remaining = await unsubscribe(req.body, res.locals.matchId)
+    if (remaining) res.json({ remaining })
+    else res.sendStatus(204)
   })
   router.post('/simulate', ipLimit(60), async (req, res) => {
     await currentUser(req, true)
-    res.json(await match.tick(hub, true))
+    res.json(await match.tick(hub, true, undefined, res.locals.matchId))
   })
   router.get('/predictions', async (req, res) => {
-    res.json(await match.history((await currentUser(req)).id))
+    res.json(await match.history(res.locals.matchId, (await currentUser(req)).id))
   })
   router.post('/predictions', ipLimit(120), async (req, res) => {
     const user = await currentUser(req)
-    const { pick, joined } = await match.predict(user.id, predictions.parse(req.body))
-    if (joined) hub.publish({ type: 'standings', matchId: 'demo' })
+    const { pick, joined } = await match.predict(
+      res.locals.matchId,
+      user.id,
+      predictions.parse(req.body),
+    )
+    if (joined) hub.publish({ type: 'standings', matchId: res.locals.matchId })
     res.status(201).json(pick)
   })
   router.get('/leaderboard', async (_, res) => {
-    res.json(await match.board())
+    res.json(await match.board(res.locals.matchId))
   })
   router.get('/chat', async (_, res) => {
-    res.json(await match.messages())
+    res.json(await match.messages(res.locals.matchId))
   })
   router.post('/chat', ipLimit(180), async (req, res) => {
     const user = await currentUser(req)
     const { text } = z.object({ text: z.string().trim().min(1).max(280) }).parse(req.body)
-    res.status(201).json(await match.post(hub, user.id, text))
+    res.status(201).json(await match.post(hub, res.locals.matchId, user.id, text))
   })
   router.post('/ask', ipLimit(40), async (req, res) => {
     const { question } = z.object({ question: z.string().trim().min(1).max(350) }).parse(req.body)
-    res.json(await match.ask(question))
+    res.json(await match.ask(res.locals.matchId, question))
   })
   app.use('/api', () => {
     throw new HttpError(404, 'Match or endpoint not found.')
@@ -172,7 +190,7 @@ export async function createApp(automatic = true) {
     db.session.deleteMany({ where: { expiresAt: { lte: new Date() } } }).catch(report)
   }, 3600000)
   cleanup.unref()
-  const timer = automatic ? match.simulate(hub) : undefined
+  const stopSimulation = automatic ? match.simulate(hub) : undefined
   return {
     hub,
     server,
@@ -183,7 +201,7 @@ export async function createApp(automatic = true) {
     },
     async close() {
       clearInterval(cleanup)
-      clearInterval(timer)
+      stopSimulation?.()
       server.closeIdleConnections()
       await hub.close()
     },

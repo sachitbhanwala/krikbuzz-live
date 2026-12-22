@@ -2,7 +2,16 @@
 
 [Open the live demo](https://krikbuzz-live-production-d758b81b.up.railway.app) · [Check API health](https://krikbuzz-live-production-d758b81b.up.railway.app/api/health)
 
-Follow an always-running India vs Australia T20, predict the next over, chat and ask about the match. The simulator creates every delivery on the server. All rounds share the match ID `demo` and a continuous sequence.
+Switch between four always-running simulated T20 internationals using the score strip above the scoreboard. On a phone, swipe the strip or tap **All matches**. Each fixture has its own players, scorecard, replay cursor, predictions, leaderboard, chat, commentary, questions and wicket alerts. A single sign-in works across the fixtures.
+
+| Fixture | Local page | Match ID | Target time between balls |
+| --- | --- | --- | --- |
+| India vs Australia | [Mumbai](http://localhost:4080/) | `demo` | 2.25 s |
+| England vs New Zealand | [London](http://localhost:4080/?match=eng-nz) | `eng-nz` | 6 s |
+| Pakistan vs South Africa | [Lahore](http://localhost:4080/?match=pak-sa) | `pak-sa` | 7 s |
+| Sri Lanka vs Bangladesh | [Colombo](http://localhost:4080/?match=sl-ban) | `sl-ban` | 8 s |
+
+Each fixture loops independently and keeps its sequence across rounds. The additional fixtures use a slower pace to limit storage growth and leave room for fan questions and moderation under the default model quota. The hosted demo may run an earlier release.
 
 [Architecture and walkthrough](ARCHITECTURE.md) · [HTTP and WebSocket reference](API.md) · [Release checklist](RELEASE.md)
 
@@ -57,9 +66,9 @@ The server binds to 127.0.0.1 on port 4080 by default. `npm run dev` watches bac
 
 | Area | Behavior |
 | --- | --- |
-| Live scores | Persistent scorecard, partnerships, run rates, complete current-round feed and over chart. The simulator checks a PostgreSQL time gate every 250 ms. |
+| Live scores | Persistent scorecard, partnerships, run rates, complete current-round feed and over chart. PostgreSQL gates each fixture independently. |
 | Reconnect | Native JSON WebSockets for the evaluation contract, Socket.IO for the browser. Both share ordered replay and Redis distribution. |
-| Predictions | The server advertises the next open over. Picks lock at its first delivery. Exact, adjacent and distant picks score 10, 3 and 0. History shows the latest 50 entries. Ranks span all demo rounds. |
+| Predictions | The server advertises the next open over. Picks lock at its first delivery. Exact, adjacent and distant picks score 10, 3 and 0. History shows the latest 50 entries. Ranks span all rounds of the selected match. |
 | Chat | Anyone can read the latest 60 messages. Posting requires login. A rolling ten-second limit permits five accepted messages per user across instances. Abuse returns 422. |
 | Match questions | Includes leading scorer, named batter runs, current batter, bowling leader, run rate, wickets, extras, target, previous ball and last completed over. Unknown topics are declined. |
 | AI commentary | Every ball commits with a factual line. A validated asynchronous Gemini composition can replace it. Innings end produces three highlights. |
@@ -77,7 +86,7 @@ Set `GEMINI_API_KEY` on the server to enable live AI. The default model is `gemi
 | Chat | Only the proposed message text after local screening | The provider can veto a message. Timeouts or invalid JSON leave the local abuse filter in effect. This fallback can miss contextual abuse. |
 | Innings end | A short list of computed statements | Three distinct supported lines starting with the total, otherwise the first three facts. |
 
-No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. Configure provider quota and billing limits. Continuous simulation can issue about 38,400 commentary requests per day at the fastest normal cadence, plus chat, questions and summaries. Quota or configuration errors trigger a short backoff. No prompt bodies or model secrets are logged.
+No passwords, emails, authorization headers or user IDs are included in model prompts. Chat text and questions may themselves contain personal information. Inform users before enabling a third-party model. Configure provider quota and billing limits. Together, the four fixtures can generate about 76,000 deliveries per day. With Gemini enabled, each can trigger a commentary request in addition to chat, questions and summaries. Quota or configuration errors trigger a short backoff. No prompt bodies or model secrets are logged.
 
 Development used OpenAI Codex for implementation, tests and documentation, and image generation for the fictional stadium background. Flags come from [flag-icons](https://github.com/lipis/flag-icons) under its [included license](frontend/public/flags-LICENSE.txt). The simulation is fictional. It makes no claim about a real fixture, lineup or result.
 
@@ -93,7 +102,7 @@ The static build generates hashes for the inline scripts used by Next. Express a
 
 ## Web Push
 
-Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a contact URL or mailto address) consistently across API instances. Sign in and use the bell on HTTPS or localhost. Disable alerts from the same device to unsubscribe. The backend accepts only allowlisted browser push hosts. Expired subscriptions are deleted on 404 or 410. Without this configuration the bell uses connected-tab notifications. Browser and OS permissions apply.
+Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a contact URL or mailto address) consistently across API instances. Sign in and use the bell on HTTPS or localhost. Opt in to each fixture separately. Disabling a fixture leaves the others active on the same device. Pre-existing subscriptions continue to follow only the original demo. The backend accepts only allowlisted browser push hosts. Expired subscriptions are deleted on 404 or 410. Without this configuration the bell uses connected-tab notifications. Browser and OS permissions apply.
 
 ## Verification
 

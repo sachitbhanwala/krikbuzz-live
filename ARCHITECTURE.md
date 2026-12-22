@@ -1,6 +1,6 @@
 # How the match centre works
 
-The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. One shared simulation advances even when there are no viewers.
+The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. Each fixture advances independently even when there are no viewers.
 
 ```mermaid
 flowchart TD
@@ -31,13 +31,13 @@ Local single-process mode serves the same static build from Express. The browser
 | Prediction | Unique match, round, innings, over and user | Bucket, actual runs, awarded points or void state |
 | ChatMessage | References user and match, indexed by user/time and match/ID | Durable moderated text and quota window |
 | Summary | Unique match, round and innings | Three validated highlights |
-| PushSubscription | Unique HTTPS endpoint, user foreign key for new and claimed devices | Device opt-in and encryption parameters. These are private and never part of the public API. |
+| PushSubscription | Unique HTTPS endpoint, user foreign key for new and claimed devices | Selected match IDs and device encryption parameters. These are private and never part of the public API. |
 
-The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The demo has exactly one routed match. Its two squads and bowling rotations are fixed simulated lineups. Adding matches would require separate subscriptions, routing and simulation schedules keyed by match.
+The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The fixture list in `backend/src/cricket.ts` defines IDs, players, venues, bowling rotations and intervals. Startup creates missing fixtures without resetting live rounds. All match routes and both transports validate the ID against this list. Peers, replay cursors and ranking versions belong to a single fixture. An optional Socket.IO room per fixture carries only the public totals for the other score cards. The browser keys stored snapshots and in-memory predictions, chat, rankings and answers by match.
 
 ## From a tick to a fan
 
-1. Each instance checks every 250 ms. A transaction takes a row lock on the match. PostgreSQL time and the last committed timestamp gate automatic deliveries at 2,250 ms. Only one contender advances the projection in each window. Manual admin deliveries take the same lock and deliberately bypass the time gate.
+1. Each instance schedules one timer per fixture. A transaction takes a row lock on that match. PostgreSQL time and the last committed timestamp gate automatic deliveries at the fixture interval. The original demo retains its 2,250 ms interval. Only one contender advances the projection in each window. Manual admin deliveries take the same lock and deliberately bypass the time gate.
 2. The cricket engine moves to the next innings or round if necessary. It computes the outcome and derives the next state. Runs off the bat and extras are separate. Wides and no-balls do not advance the legal-ball count. Byes and leg byes do not debit the bowler. The model supports one-run extras and bowled dismissals. A no-ball sets a free hit until the next legal ball. An odd number of completed runs swaps ends, as does an over boundary.
 3. The transaction inserts the next ball with a factual fallback line, replaces the snapshot and settles any closing over. Prediction writes compete for the same row lock. No gap exists between checking the open over and inserting a pick. A uniqueness constraint handles duplicate requests from different devices. The first delivery closes the window even if it is illegal. A shortened final over settles on its actual total. Picks for unplayed overs are void.
 4. Only after commit does the writer fan out locally and publish to Redis. An instance identifier suppresses echoes. AI commentary, recaps and optional push notifications run after fan-out. There is no model call inside the delivery transaction.
