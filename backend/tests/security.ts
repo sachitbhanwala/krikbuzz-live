@@ -18,6 +18,7 @@ Object.assign(process.env, {
   VAPID_SUBJECT: 'mailto:security@example.test',
 })
 const { db } = await import('../src/config.js')
+const { notifyWicket } = await import('../src/push.js')
 const { createApp } = await import('../src/app.js')
 const { WindowLimit } = await import('../src/limits.js')
 
@@ -126,6 +127,46 @@ test('account and device protection', { timeout: 20000 }, async (t) => {
     assert.equal((await post('auth/logout', {}, bearer(next.token))).status, 204)
     assert.equal(await me(next.token), 401)
   })
+  await t.test(
+    'wicket delivery removes only expired devices and continues across batches',
+    async (t) => {
+      // Cross the 20-device batch boundary. No request leaves the test process.
+      const prefix = 'https://push.example.test/' + randomUUID() + '/'
+      const endpoints = Array.from({ length: 23 }, (_, i) => prefix + i)
+      const where = { endpoint: { in: endpoints } }
+      t.after(async () => {
+        await db.pushSubscription.deleteMany({ where })
+      })
+      await db.pushSubscription.createMany({
+        data: endpoints.map((endpoint) => ({
+          endpoint,
+          auth: randomBytes(16).toString('base64url'),
+          p256dh: generateVAPIDKeys().publicKey,
+        })),
+      })
+      const attempts: string[] = []
+      const failures = new Map([
+        [endpoints[0], 404],
+        [endpoints[1], 503],
+        [endpoints[20], 410],
+      ])
+      const ball = { batter: 'Asha', commentary: 'Caught!', seq: 42 }
+      const errors = t.mock.method(console, 'error', () => {})
+      await notifyWicket(ball, async ({ endpoint }) => {
+        if (endpoint.startsWith(prefix)) attempts.push(endpoint)
+        const statusCode = failures.get(endpoint)
+        if (statusCode) throw Object.assign(new Error('Stub push failure'), { statusCode })
+        return { statusCode: 201, body: '', headers: {} }
+      })
+      assert.equal(errors.mock.callCount(), 1, 'only the transient failure should be reported')
+      assert.deepEqual(attempts.sort(), [...endpoints].sort())
+      const remaining = await db.pushSubscription.findMany({ where, select: { endpoint: true } })
+      assert.deepEqual(
+        remaining.map((row) => row.endpoint).sort(),
+        endpoints.filter((_, i) => i !== 0 && i !== 20).sort(),
+      )
+    },
+  )
   await t.test('route spelling and trailing slashes share a budget', async () => {
     for (let i = 0; i < 40; i++)
       assert.equal((await post(i % 2 ? 'matches/demo/ASK/' : 'matches/demo/ask', {})).status, 400)

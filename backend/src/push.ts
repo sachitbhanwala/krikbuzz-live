@@ -71,7 +71,10 @@ export async function unsubscribe(input: unknown) {
   const { endpoint, keys } = subscription.parse(input)
   await db.pushSubscription.deleteMany({ where: { endpoint, ...keys } })
 }
-export async function notifyWicket(ball: Ball) {
+export async function notifyWicket(
+  ball: Pick<Ball, 'batter' | 'commentary' | 'seq'>,
+  send = sendNotification,
+) {
   if (!publicKey) return
   let after = 0
   const payload = JSON.stringify({
@@ -89,7 +92,7 @@ export async function notifyWicket(ball: Ball) {
     await Promise.all(
       batch.map(async ({ endpoint, id, auth, p256dh }) => {
         try {
-          await sendNotification({ endpoint, keys: { auth, p256dh } }, payload, {
+          await send({ endpoint, keys: { auth, p256dh } }, payload, {
             TTL: 45,
             timeout: 3500,
           })

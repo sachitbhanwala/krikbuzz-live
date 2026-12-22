@@ -1,5 +1,33 @@
 # Verification and release checklist
 
+## Verified locally on 22 December 2026
+
+This run used `development` at `4b7918e` with the pull request workflow, dependency pins and push regression changes in this revision. It ran the Node service and static Next.js export directly on macOS with Node 22.12.0, PostgreSQL 15.14 and Redis 7.4.12. No production data or provider credentials were used.
+
+**Upgrade notice.** Apply all three migrations before starting the new API. The sessions and devices migration requires existing users to sign in again once. Rebuild the browser and API together so the generated script hashes match the static files.
+
+| Check | Result |
+| --- | --- |
+| Clean locked install, Prisma client, TypeScript and production build | Passed |
+| Fresh database | All three migrations applied |
+| Unit tests | 8 passed |
+| Integration tests | 13 individual cases passed, including 8 HTTP and realtime cases using two app instances. Node counts 15 results including the two parent suites. |
+| Web Push stub | All 23 devices received an attempt across multiple batches. Only the 404 and 410 subscriptions were deleted. The 503 subscription remained. |
+| Chrome with one local app instance | Account, picks, chat, moderation, Q&A, offline reload and four-ball recovery passed |
+| Two Node processes with Redis | Both runs delivered 300 of 300 messages to 50 clients over six balls. Loopback p95, maximum and largest client spread were 12/12/3 ms on the first run and 56/58/14 ms on the final run. |
+
+### Pull request checks
+
+The [regression workflow](.github/workflows/regression.yml) runs on pull requests and manual dispatch. Its [Compose override](.github/compose.ci.yml) reuses the pinned PostgreSQL 16 and Redis 7 images and publishes their ports only on runner loopback. The tests run serially after the build and migrations. The public smoke test remains separate.
+
+Review weekly Dependabot pull requests for the Dockerfile, Compose images and action commits. Confirm the regression job passes on the proposed revision and check the release notes before merging. For image changes, also build the affected container stages and check migration, health and WebSocket behavior in staging.
+
+Both workflows passed actionlint and the Compose configurations rendered locally. Hosted Actions, the running containers, Nginx and external services still require separate verification.
+
+### Physical device check (pending)
+
+On an opted-in test device over HTTPS, sign in, enable background alerts and close the tab. Confirm a simulated wicket produces one notification. Reopen the app, turn alerts off and confirm no notification arrives for the next wicket. Record the revision, device, browser, time and both outcomes. The stub test covers delivery handling only.
+
 ## Verified locally on 21 December 2026
 
 A fresh npm install, Prisma generation, both migrations, the production build, TypeScript checks and six unit tests passed. The API suite passed seven subtests plus its enclosing test. The browser run used an isolated Chrome profile with real Postgres and Redis. It exercised signup, login, logout, a pick, standings, abusive and accepted chat, a grounded question, the scorecard and stats tabs, an offline reload and recovery of four missed balls. Phone widths included 320 and 390 pixels.
