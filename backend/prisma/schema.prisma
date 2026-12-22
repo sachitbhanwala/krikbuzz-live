@@ -21,6 +21,18 @@ model User {
   createdAt    DateTime      @default(now())
   predictions  Prediction[]
   messages     ChatMessage[]
+  sessions     Session[]
+  devices      PushSubscription[]
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@index([userId])
 }
 
 model Match {
@@ -115,9 +127,13 @@ model Summary {
 }
 
 model PushSubscription {
-  id Int @id @default(autoincrement())
-  endpoint String @unique
-  auth String
-  p256dh String
+  id        Int      @id @default(autoincrement())
+  endpoint  String   @unique
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  auth      String
+  p256dh    String
   createdAt DateTime @default(now())
+
+  @@index([userId])
 }

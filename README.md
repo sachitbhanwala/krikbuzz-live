@@ -81,6 +81,16 @@ No passwords, emails, authorization headers or user IDs are included in model pr
 
 Development used OpenAI Codex for implementation, tests and documentation, and image generation for the fictional stadium background. Flags come from [flag-icons](https://github.com/lipis/flag-icons) under its [included license](frontend/public/flags-LICENSE.txt). The simulation is fictional. It makes no claim about a real fixture, lineup or result.
 
+## Security and upgrades
+
+Apply `npm run migrate` before starting the upgraded API and rebuild both workspaces together. The session migration requires everyone to sign in again once. An existing alert subscription keeps working. Only the original device keys can bind it to an account. Users can register up to five devices each.
+
+Set `PUBLIC_ORIGIN` explicitly in production. Use HTTPS for the browser and the Gemini endpoint. Only loopback hosts may use HTTP for local work. Set `TRUST_EDGE=1` only behind an isolated proxy that replaces `X-Real-IP`, as in Compose. Otherwise IP limits use the immediate connection address and clients behind one proxy may share a quota.
+
+Login has a limit of ten attempts per normalized email per minute in addition to the IP limit. Chat checks the five-message window in PostgreSQL before moderation and again under a user lock before saving. IP, login, moderation-attempt and model request limits are per process and reset on restart. `GEMINI_REQUESTS_PER_MINUTE` defaults to 60 across all tasks per process. Zero selects local fallback only. Set provider-side quotas to bound total usage across replicas.
+
+The static build generates hashes for the inline scripts used by Next. Express and Nginx load those hashes with the matching assets. Restart the API when replacing a static export.
+
 ## Web Push
 
 Generate the key pair locally with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a contact URL or mailto address) consistently across API instances. Sign in and use the bell on HTTPS or localhost. Disable alerts from the same device to unsubscribe. The backend accepts only allowlisted browser push hosts. Expired subscriptions are deleted on 404 or 410. Without this configuration the bell uses connected-tab notifications. Browser and OS permissions apply.

@@ -16,6 +16,7 @@ COPY backend/src/cricket.ts backend/src/cricket.ts
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w frontend
 FROM nginx:alpine AS web
+COPY --from=web-build /srv/frontend/.next/script-policy.conf /etc/nginx/script-policy.conf
 COPY infra/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=web-build /srv/frontend/out /usr/share/nginx/html
 

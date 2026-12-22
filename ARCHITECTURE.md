@@ -25,12 +25,13 @@ Local single-process mode serves the same static build from Express. The browser
 | Record | Identity and relationships | Purpose |
 | --- | --- | --- |
 | User | Primary ID, unique normalized email | bcrypt password hash, display name and server-owned role |
+| Session | Random JWT ID, user foreign key, expiry index | Verifies each sign-in against PostgreSQL. Logout deletes the record and an hourly sweep removes expired sessions. |
 | Match | Match ID | Last committed sequence, time, round, innings and a JSON scorecard projection |
 | Ball | Unique match and sequence, index on match, round, innings and over | Immutable delivery facts and cumulative totals. Commentary and its generation flag can be patched separately. |
 | Prediction | Unique match, round, innings, over and user | Bucket, actual runs, awarded points or void state |
 | ChatMessage | References user and match, indexed by user/time and match/ID | Durable moderated text and quota window |
 | Summary | Unique match, round and innings | Three validated highlights |
-| PushSubscription | Unique HTTPS endpoint | Device opt-in and encryption parameters. These are private and never part of the public API. |
+| PushSubscription | Unique HTTPS endpoint, user foreign key for new and claimed devices | Device opt-in and encryption parameters. These are private and never part of the public API. |
 
 The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The demo has exactly one routed match. Its two squads and bowling rotations are fixed simulated lineups. Adding matches would require separate subscriptions, routing and simulation schedules keyed by match.
 
@@ -48,7 +49,7 @@ Run rate is six times runs divided by legal balls. The display 12.3 means 75 bal
 
 Suppose the device has committed sequence 404. It reconnects with `since=404`. The hub first registers a peer in buffering mode, then reads the database head, say 409. It loads 405 through 409 in ascending pages of at most 250. Publications arriving during the reads remain queued. The hub sends a ready snapshot at 409 and drains the queue, skipping any sequence at or below the last one sent. A buffered 410 is now safe to deliver.
 
-If 412 arrives before 411, the peer goes back to replay instead of jumping to 412. A server-side check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. Raw clients get ping/pong checks and replay backpressure. A stalled raw connection exceeding the buffer cap is dropped and must resume. A new browser visit fetches only the current round before opening the socket. A returning browser reads its saved public snapshot first. Its cursor advances with the applied snapshot. An old cursor ahead of a restored database triggers a reset frame.
+If 412 arrives before 411, the peer goes back to replay instead of jumping to 412. A server-side check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. Raw clients get ping/pong checks. Both transports pause replay between pages under backpressure. A peer that exceeds the buffer ceiling or waits over 15 seconds for a page to drain must reconnect. A new browser visit fetches only the current round before opening the socket. A returning browser reads its saved public snapshot first. Its cursor advances with the applied snapshot. An old cursor ahead of a restored database triggers a reset frame.
 
 The browser waits until a chat panel approaches the viewport to load its history. On reconnect, Socket.IO sends newer chat messages, the latest summary and commentary patches for cached balls. The browser merges messages by ID, including messages that arrived while the initial request was running. Private query data stays in memory. A session change clears cached picks. A new pick ID or a pending over that ended during the outage triggers one history refresh.
 

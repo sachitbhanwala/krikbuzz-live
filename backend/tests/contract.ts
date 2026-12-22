@@ -160,6 +160,8 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       ),
     )
     assert.deepEqual(statuses.sort(), [201, 201, 201, 201, 201, 429])
+    // A full chat quota must be checked before moderation, including on the other replica.
+    await request(api + '/chat', { text: 'you are an idiot' }, token, 429, other)
     await until(() => client.events.filter((e) => e.type === 'chat').length === 5)
     assert.equal(client.events.find((e) => e.type === 'chat').message.user.name, 'Asha')
   })

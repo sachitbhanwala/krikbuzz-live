@@ -7,6 +7,7 @@ import { Redis } from 'ioredis'
 import type { Ball, Match } from '@prisma/client'
 import { db, env, report, HttpError } from './config.js'
 import { windowFor, type State } from './cricket.js'
+import { clientAddress, WindowLimit } from './limits.js'
 import { sessionSubject } from './auth.js'
 
 export function snapshot(m: Match) {
@@ -69,7 +70,7 @@ async function browserResume(
   head: Match,
   { since, pending, chatSince, history, cookie }: ResumeOptions,
 ) {
-  const viewer = sessionSubject(cookie)
+  const viewer = await sessionSubject(cookie)
   const [summary, commentary, messages, latestPick] = await Promise.all([
     db.summary.findFirst({
       where: { matchId: head.id },
@@ -113,13 +114,16 @@ export class Hub {
   private heartbeat: NodeJS.Timeout
   private repair: NodeJS.Timeout
   constructor(server: HTTP) {
-    const allowed = (origin?: string) => !origin || origin === env.PUBLIC_ORIGIN
+    const upgrades = new WindowLimit(180)
+    const allowed = (req: import('node:http').IncomingMessage) =>
+      (!req.headers.origin || req.headers.origin === env.PUBLIC_ORIGIN) &&
+      upgrades.allow(clientAddress(req))
     this.io = new Server(server, {
       transports: ['websocket'],
       destroyUpgrade: false,
       serveClient: false,
       maxHttpBufferSize: 2048,
-      allowRequest: (req, cb) => cb(null, allowed(req.headers.origin)),
+      allowRequest: (req, cb) => cb(null, allowed(req)),
     })
     this.io.on('connection', (socket) => {
       const { matchId, since, sync, pending, chatSince, history } = socket.handshake.query
@@ -130,9 +134,16 @@ export class Hub {
         const chatCursor = chatSince === undefined ? undefined : cursor(chatSince)
         const peer = this.attach(
           last,
-          (event) => socket.emit('event', event),
+          (event) => {
+            if (socket.request.socket.writableLength > disconnectBytes)
+              return void socket.disconnect(true)
+            socket.emit('event', event)
+          },
           () => socket.disconnect(true),
-          undefined,
+          () =>
+            socket.conn.transport.writable
+              ? socket.request.socket.writableLength
+              : Math.max(replayPauseBytes + 1, socket.request.socket.writableLength),
           sync === '1'
             ? async (head) => ({
                 rankVersion: this.rankVersion,
@@ -141,7 +152,10 @@ export class Hub {
                   pending: firstPending,
                   chatSince: chatCursor,
                   history: history === '1',
-                  cookie: socket.handshake.headers.cookie,
+                  cookie:
+                    socket.handshake.headers.origin === env.PUBLIC_ORIGIN
+                      ? socket.handshake.headers.cookie
+                      : undefined,
                 })),
               })
             : undefined,
@@ -156,11 +170,7 @@ export class Hub {
       try {
         const url = new URL(req.url!, 'http://localhost')
         if (url.pathname === '/socket.io/') return
-        if (
-          url.pathname !== '/ws' ||
-          url.searchParams.get('matchId') !== 'demo' ||
-          !allowed(req.headers.origin)
-        )
+        if (url.pathname !== '/ws' || url.searchParams.get('matchId') !== 'demo' || !allowed(req))
           return socket.destroy()
         const since = cursor(url.searchParams.get('since'))
         this.raw.handleUpgrade(req, socket, head, (ws) => {
@@ -235,9 +245,10 @@ export class Hub {
     while (p.last < head.seq && this.peers.has(p)) {
       // A paused peer never reaches the send-side limit check. Enforce the
       // same ceiling before reading each page and while waiting for drain.
+      const deadline = Date.now() + 15000
       while (this.peers.has(p) && p.backlog) {
         const bytes = p.backlog()
-        if (bytes > disconnectBytes) return p.close()
+        if (bytes > disconnectBytes || Date.now() > deadline) return p.close()
         if (bytes <= replayPauseBytes) break
         await wait(20)
       }

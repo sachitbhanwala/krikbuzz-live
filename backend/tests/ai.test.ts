@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initial, deliver } from '../src/cricket.js'
 process.env.DATABASE_URL = 'postgresql://localhost/unused'
+process.env.PUBLIC_ORIGIN = 'http://localhost:4080'
 process.env.JWT_SECRET = 'x'.repeat(38)
+process.env.GEMINI_REQUESTS_PER_MINUTE = '60'
 process.env.GEMINI_API_KEY = 'test-only-stub'
 const { facts, answer, commentary, line, abusive, highlights } = await import('../src/ai.js')
 const { delivery, state } = deliver(initial(), 4)
@@ -28,6 +30,7 @@ test('model response validation and offline behavior', async (t) => {
   let response: unknown = {}
   const sent: unknown[] = []
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    assert.equal(options.redirect, 'error')
     const body = JSON.parse(String(options.body))
     sent.push(JSON.parse(body.contents[0].parts[0].text))
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }] })

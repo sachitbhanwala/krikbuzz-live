@@ -1,3 +1,4 @@
+import { WindowLimit } from './limits.js'
 import { notifyWicket } from './push.js'
 import type { Prisma } from '@prisma/client'
 import { db, HttpError, report } from './config.js'
@@ -165,7 +166,16 @@ export async function messages() {
     await db.chatMessage.findMany({ where: { matchId }, include, orderBy: { id: 'desc' }, take: 60 })
   ).reverse()
 }
+const moderationAttempts = new WindowLimit(10, 10000)
 export async function post(hub: Hub, userId: string, text: string) {
+  // Limit attempts (including blocked messages) before any provider work.
+  // Still enforce the exact delivery limit under the user lock after moderation.
+  if (!moderationAttempts.allow(userId)) throw new HttpError(429, 'Try again shortly.')
+  const [quota] = await db.$queryRaw<{ full: boolean }[]>`
+    SELECT EXISTS(SELECT 1 FROM "ChatMessage"
+      WHERE "userId" = ${userId} AND "createdAt" > (NOW() AT TIME ZONE 'UTC') - INTERVAL '10 seconds'
+      OFFSET 4) AS full`
+  if (quota.full) throw new HttpError(429, 'Five messages in ten seconds. Try again shortly.')
   if (await abusive(text))
     throw new HttpError(422, 'That message was blocked. Keep the chat respectful.')
   const message = await db.$transaction(async (tx) => {

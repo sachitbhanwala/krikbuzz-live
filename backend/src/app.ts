@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import express, { type ErrorRequestHandler } from 'express'
@@ -7,11 +8,19 @@ import cors from 'cors'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import { db, env, HttpError, report } from './config.js'
+import { ipLimit } from './limits.js'
 import { auth, currentUser } from './auth.js'
 import { Hub, cursor } from './hub.js'
 import { buckets } from './cricket.js'
 import { subscribe, unsubscribe, publicKey } from './push.js'
 import * as match from './match.js'
+
+const assets = new URL('../../frontend/out/', import.meta.url)
+const hashes = new URL('script-hashes.json', assets)
+// In Compose, Nginx owns the frontend and API containers have no static assets.
+const scripts = existsSync(hashes)
+  ? z.array(z.string()).parse(JSON.parse(readFileSync(hashes, 'utf8')))
+  : []
 
 const predictions = z.object({
   over: z.number().int().min(1).max(20),
@@ -44,39 +53,34 @@ export async function createApp(automatic = true) {
   app.disable('x-powered-by')
   app.use(
     helmet({
+      frameguard: { action: 'deny' },
       contentSecurityPolicy: {
         directives: {
-          'script-src': ["'self'", "'unsafe-inline'"],
-          'connect-src': ["'self'", 'ws:', 'wss:'],
+          'script-src': ["'self'", ...scripts],
+          'connect-src': ["'self'", env.PUBLIC_ORIGIN.replace(/^http/, 'ws')],
+          'base-uri': ["'none'"],
+          'frame-ancestors': ["'none'"],
+          'upgrade-insecure-requests': env.PUBLIC_ORIGIN.startsWith('https:') ? [] : null,
         },
       },
     }),
   )
-  app.use('/api', cors({ origin: env.PUBLIC_ORIGIN, credentials: true }), express.json({ limit: '8kb' }))
-  const attempts = new Map<string, { count: number; until: number }>()
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)')
+    next()
+  })
+  app.use('/api', cors({ origin: env.PUBLIC_ORIGIN, credentials: true }))
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store')
     if (req.method === 'POST') {
-      if (req.headers.origin && req.headers.origin !== env.PUBLIC_ORIGIN)
+      const origin = req.get('Origin')
+      const cookieAuth = /(?:^|;\s*)kb=/.test(req.headers.cookie ?? '') && !req.get('Authorization')
+      if ((origin && origin !== env.PUBLIC_ORIGIN) || (cookieAuth && !origin))
         throw new HttpError(403, 'Origin not allowed.')
-      const key = ((process.env.TRUST_EDGE === '1' && req.get('X-Real-IP')) || req.ip || '') + req.path
-      const now = Date.now()
-      if (attempts.size > 5000) for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k)
-      if (
-        req.path.startsWith('/auth/') ||
-        req.path.endsWith('/ask') ||
-        req.path.endsWith('/chat') ||
-        req.path.includes('/alerts')
-      ) {
-        const old = attempts.get(key)
-        const v = old && old.until > now ? old : { count: 0, until: now + 60000 }
-        attempts.set(key, v)
-        if (++v.count > (req.path.endsWith('/chat') ? 180 : 40))
-          throw new HttpError(429, 'Try again in a minute.')
-      }
     }
     next()
   })
+  app.use('/api', express.json({ limit: '8kb' }))
   app.get('/api/health', async (_req, res) => {
     await db.$queryRaw`SELECT 1`
     res.json({ status: 'ok' })
@@ -90,7 +94,7 @@ export async function createApp(automatic = true) {
   router.get('/', async (_, res) => {
     res.json(await match.centre())
   })
-  router.get('/balls', async (req, res) => {
+  router.get('/balls', ipLimit(60), async (req, res) => {
     let after = cursor(req.query.since)
     const head = (await match.matches())[0].seq
     res.type('json').write('{"balls":[')
@@ -122,23 +126,23 @@ export async function createApp(automatic = true) {
   router.get('/alerts', (_, res) => {
     res.json({ publicKey })
   })
-  router.post('/alerts', async (req, res) => {
-    await currentUser(req)
-    await subscribe(req.body)
+  router.post('/alerts', ipLimit(40), async (req, res) => {
+    const user = await currentUser(req)
+    await subscribe(user.id, req.body)
     res.sendStatus(204)
   })
-  router.post('/alerts/remove', async (req, res) => {
+  router.post('/alerts/remove', ipLimit(40), async (req, res) => {
     await unsubscribe(req.body)
     res.sendStatus(204)
   })
-  router.post('/simulate', async (req, res) => {
+  router.post('/simulate', ipLimit(60), async (req, res) => {
     await currentUser(req, true)
     res.json(await match.tick(hub, true))
   })
   router.get('/predictions', async (req, res) => {
     res.json(await match.history((await currentUser(req)).id))
   })
-  router.post('/predictions', async (req, res) => {
+  router.post('/predictions', ipLimit(120), async (req, res) => {
     const user = await currentUser(req)
     const { pick, joined } = await match.predict(user.id, predictions.parse(req.body))
     if (joined) hub.publish({ type: 'standings', matchId: 'demo' })
@@ -150,20 +154,24 @@ export async function createApp(automatic = true) {
   router.get('/chat', async (_, res) => {
     res.json(await match.messages())
   })
-  router.post('/chat', async (req, res) => {
+  router.post('/chat', ipLimit(180), async (req, res) => {
     const user = await currentUser(req)
     const { text } = z.object({ text: z.string().trim().min(1).max(280) }).parse(req.body)
     res.status(201).json(await match.post(hub, user.id, text))
   })
-  router.post('/ask', async (req, res) => {
+  router.post('/ask', ipLimit(40), async (req, res) => {
     const { question } = z.object({ question: z.string().trim().min(1).max(350) }).parse(req.body)
     res.json(await match.ask(question))
   })
   app.use('/api', () => {
     throw new HttpError(404, 'Match or endpoint not found.')
   })
-  app.use(express.static(fileURLToPath(new URL('../../frontend/out/', import.meta.url))))
+  app.use(express.static(fileURLToPath(assets)))
   app.use(errors)
+  const cleanup = setInterval(() => {
+    db.session.deleteMany({ where: { expiresAt: { lte: new Date() } } }).catch(report)
+  }, 3600000)
+  cleanup.unref()
   const timer = automatic ? match.simulate(hub) : undefined
   return {
     hub,
@@ -174,6 +182,7 @@ export async function createApp(automatic = true) {
       return (server.address() as { port: number }).port
     },
     async close() {
+      clearInterval(cleanup)
       clearInterval(timer)
       server.closeIdleConnections()
       await hub.close()

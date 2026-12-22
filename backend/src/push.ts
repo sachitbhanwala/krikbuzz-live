@@ -12,12 +12,15 @@ const endpoint = z
   .url()
   .max(1800)
   .refine((value) => {
+    if (!URL.canParse(value)) return false
     const u = new URL(value)
     return (
       value.startsWith('https://') &&
       !u.username &&
       !u.password &&
       !u.port &&
+      !u.hash &&
+      u.href === value &&
       ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'].includes(
         u.hostname,
       ) &&
@@ -31,7 +34,7 @@ const subscription = z.object({
     auth: z.string().regex(/^[a-zA-Z0-9_-]{22}$/),
   }),
 })
-export async function subscribe(input: unknown) {
+export async function subscribe(userId: string, input: unknown) {
   if (!publicKey) throw new HttpError(503, 'Background alerts are unavailable.')
   const data = subscription.parse(input)
   try {
@@ -39,15 +42,34 @@ export async function subscribe(input: unknown) {
   } catch {
     throw new HttpError(400, 'Invalid subscription.')
   }
-  await db.pushSubscription.upsert({
-    where: { endpoint: data.endpoint },
-    update: { ...data.keys },
-    create: { endpoint: data.endpoint, ...data.keys },
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`
+    const where = { endpoint: data.endpoint }
+    const device = await tx.pushSubscription.findUnique({ where })
+    // Only a browser with both original keys can claim a legacy subscription.
+    if (device) {
+      if (
+        (device.userId && device.userId !== userId) ||
+        device.auth !== data.keys.auth ||
+        device.p256dh !== data.keys.p256dh
+      )
+        throw new HttpError(409, 'Subscription already registered.')
+      if (device.userId) return
+    }
+    if ((await tx.pushSubscription.count({ where: { userId } })) >= 5)
+      throw new HttpError(429, 'Remove an existing device before enabling more alerts.')
+    if (device) {
+      const bound = await tx.pushSubscription.updateMany({
+        where: { id: device.id, userId: null },
+        data: { userId },
+      })
+      if (!bound.count) throw new HttpError(409, 'Subscription changed. Try again.')
+    } else await tx.pushSubscription.create({ data: { ...where, userId, ...data.keys } })
   })
 }
 export async function unsubscribe(input: unknown) {
   const { endpoint, keys } = subscription.parse(input)
-  await db.pushSubscription.deleteMany({ where: { endpoint, auth: keys.auth } })
+  await db.pushSubscription.deleteMany({ where: { endpoint, ...keys } })
 }
 export async function notifyWicket(ball: Ball) {
   if (!publicKey) return

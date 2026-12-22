@@ -10,7 +10,7 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 | POST /api/auth/signup | Public | 201 and `{token,user}` for `{email,password,name}` |
 | POST /api/auth/login | Public | 200 and `{token,user}` for `{email,password}` |
 | GET /api/auth/me | Signed in | 200 and `{user}` |
-| POST /api/auth/logout | Browser | 204, clears session cookie |
+| POST /api/auth/logout | Browser or bearer | 204, revokes this session and clears its matching browser cookie |
 | GET /api/matches | Public | 200, array of snapshots |
 | GET /api/matches/:id | Public | 200 and `{match,balls,summary}` for current round and most recent recap |
 | GET /api/matches/:id/balls?since=123 | Public | 200 and `{"balls":[...]}`, exclusive cursor in ascending order, across rounds |
@@ -22,10 +22,10 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 | POST /api/matches/:id/ask | Public | 200 and `{"answer":"..."}` for `{"question":"Who is the top scorer?"}` |
 | POST /api/matches/:id/simulate | Admin | 200, one immediate simulated ball. No score input accepted. |
 | GET /api/matches/:id/alerts | Public | 200 and `{publicKey}`, null if Web Push is off |
-| POST /api/matches/:id/alerts | Signed in | 204 for a browser PushSubscription JSON document |
-| POST /api/matches/:id/alerts/remove | Subscription holder | 204 for the matching subscription and auth secret |
+| POST /api/matches/:id/alerts | Signed in | 204 for a browser PushSubscription JSON document, up to five devices per account |
+| POST /api/matches/:id/alerts/remove | Subscription holder | 204, removes only a subscription matching the endpoint and both device keys |
 
-User objects contain id, name, email and role. Email addresses are trimmed and lowercased. Passwords are bcrypt-hashed. JWTs expire after seven days. Cookie logout does not revoke independent bearer copies. The browser never stores a bearer token in local storage.
+User objects contain id, name, email and role. Email addresses are trimmed and lowercased. Passwords are bcrypt-hashed. Each login creates a seven-day session. Logout invalidates the token for that session everywhere, including any bearer copy. Other sessions remain valid. When both credentials are present the bearer takes precedence. Cookie-authenticated writes require the configured browser Origin. The browser never stores a bearer token in local storage.
 
 ### Picks
 

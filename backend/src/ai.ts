@@ -1,9 +1,11 @@
 import type { Delivery, State, Card } from './cricket.js'
 import { rate, overs } from './cricket.js'
 import { env } from './config.js'
+import { WindowLimit } from './limits.js'
 import { z } from 'zod'
 
 // Limit the model to composition and classification. Response text is never authoritative.
+const budget = new WindowLimit(env.GEMINI_REQUESTS_PER_MINUTE)
 let backoffUntil = 0
 // Fans often ask the same question on the same delivery. Share only an identical
 // in-flight model request, including its exact grounded choices and timeout.
@@ -13,6 +15,7 @@ function generate(task: string, data: unknown, timeout = 2200): Promise<unknown>
   const key = JSON.stringify([task, data, timeout])
   const existing = generating.get(key)
   if (existing) return existing
+  if (!budget.allow('provider')) return Promise.resolve(undefined)
   const pending = requestModel(task, data, timeout, env.GEMINI_API_KEY).finally(() =>
     generating.delete(key),
   )
@@ -30,6 +33,7 @@ async function requestModel(
       env.GEMINI_BASE_URL + '/models/' + encodeURIComponent(env.GEMINI_MODEL) + ':generateContent',
       {
         method: 'POST',
+        redirect: 'error',
         signal: AbortSignal.timeout(timeout),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({

@@ -44,6 +44,9 @@ try {
   })
   const count = (key: string) => gets.get(key) ?? 0
   const errors: string[] = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /content security policy/i.test(msg.text())) errors.push(msg.text())
+  })
   page.on('pageerror', (err) => errors.push(err.message))
   page.setDefaultTimeout(6500)
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
