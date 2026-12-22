@@ -14,7 +14,7 @@ const { db } = await import('../src/config.js')
 const { createApp } = await import('../src/app.js')
 const { createAdmin } = await import('../src/auth.js')
 const { tick } = await import('../src/match.js')
-const { initial } = await import('../src/cricket.js')
+const { initial, deliver } = await import('../src/cricket.js')
 async function until(check: () => boolean, timeout = 3000) {
   const end = Date.now() + timeout
   while (!check()) {
@@ -189,6 +189,7 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       assert.deepEqual(second.seqs(), expected)
       assert.deepEqual(received, expected)
     } finally {
+      second.ws.terminate()
       sio.disconnect()
     }
   })
@@ -216,4 +217,72 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     const results = await Promise.all([tick(a.hub), tick(b.hub)])
     assert.equal(results.filter(Boolean).length, 1)
   })
+  await t.test(
+    'multi-page replay under backpressure isolates live fans and resumes in order',
+    async (t) => {
+      // Seed two full 250-ball pages and a partial page with a nonzero starting cursor.
+      const prior = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+      let state = initial(prior.round + 1)
+      const rows = Array.from({ length: 513 }, (_, index) => {
+        const next = deliver(state, 1)
+        state = next.state
+        const seq = prior.seq + index + 1
+        return { ...next.delivery, matchId: 'demo', seq, commentary: 'Replay ' + seq }
+      })
+      const head = rows.at(-1)!.seq
+      await db.$transaction([
+        db.ball.createMany({ data: rows }),
+        db.match.update({
+          where: { id: 'demo', seq: prior.seq },
+          data: { seq: head, round: state.round, currentInnings: state.innings, state },
+        }),
+      ])
+
+      // Use real transports and storage. Control one outgoing buffer so the test
+      // doesn't depend on OS socket sizes or a race with the client's TCP reads.
+      let target: WebSocket | undefined
+      let backlog = 512 * 1024 + 1
+      let checks = 0
+      const original = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount')!.get!
+      t.mock.getter(WebSocket.prototype, 'bufferedAmount', function (this: WebSocket) {
+        target ??= this
+        if (this !== target) return original.call(this)
+        checks++
+        return backlog
+      })
+      const slow = listen(prior.seq, url)
+      await until(() => checks >= 2)
+      const fast = listen(head, url)
+      await until(() => fast.events.some((event) => event.type === 'ready'))
+      for (let i = 0; i < 3; i++) await tick(a.hub, true, 2)
+      await until(() => fast.seqs().length >= 3)
+      assert.deepEqual(fast.seqs(), [head + 1, head + 2, head + 3])
+      assert.equal(slow.events.length, 0, 'no delivery or ready while the replay is paused')
+
+      backlog = 0
+      await until(() => slow.seqs().at(-1) === head + 3)
+      const replay = slow.events.filter((e) => e.type === 'ball' || e.type === 'ready')
+      assert.deepEqual(
+        replay.map((e) => (e.type === 'ready' ? 'ready' : e.seq)),
+        [...rows.map((r) => r.seq), 'ready', head + 1, head + 2, head + 3],
+      )
+      assert.equal(replay[rows.length].match.seq, head)
+
+      // An over-limit buffer must close even while waiting for the next page.
+      target = undefined
+      checks = 0
+      backlog = 512 * 1024 + 1
+      const stalled = listen(head - 1, url)
+      await until(() => checks >= 2)
+      backlog = 4 * 1024 * 1024 + 1
+      await until(() => stalled.ws.readyState === WebSocket.CLOSED, 1500)
+      assert.equal(stalled.events.length, 0)
+      const resumed = listen(head - 1, url)
+      await until(() => resumed.events.some((e) => e.type === 'ready'))
+      await tick(a.hub, true, 1)
+      await until(() => resumed.seqs().at(-1) === head + 4 && fast.seqs().at(-1) === head + 4)
+      assert.deepEqual(resumed.seqs(), [head, head + 1, head + 2, head + 3, head + 4])
+      assert.deepEqual(fast.seqs(), [head + 1, head + 2, head + 3, head + 4])
+    },
+  )
 })

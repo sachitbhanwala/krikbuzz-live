@@ -37,6 +37,8 @@ export const asBall = (b: Ball, match?: Match): Event => ({
 // All native subscribers share one serialized delivery. The complete batting
 // and bowling tables travel in ready, and in the UI's Socket.IO snapshots.
 const frames = new WeakMap<Event, string>()
+const replayPauseBytes = 512 * 1024
+const disconnectBytes = 4 * 1024 * 1024
 function frame(event: Event) {
   const cached = frames.get(event)
   if (cached) return cached
@@ -168,7 +170,7 @@ export class Hub {
           const peer = this.attach(
             since,
             (event) => {
-              if (ws.bufferedAmount > 4 * 1024 * 1024) return ws.terminate()
+              if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
               if (ws.readyState === WebSocket.OPEN) ws.send(frame(event))
             },
             () => ws.terminate(),
@@ -231,13 +233,21 @@ export class Hub {
       p.last = 0
     }
     while (p.last < head.seq && this.peers.has(p)) {
-      while (this.peers.has(p) && p.backlog && p.backlog() > 512 * 1024) await wait(20)
+      // A paused peer never reaches the send-side limit check. Enforce the
+      // same ceiling before reading each page and while waiting for drain.
+      while (this.peers.has(p) && p.backlog) {
+        const bytes = p.backlog()
+        if (bytes > disconnectBytes) return p.close()
+        if (bytes <= replayPauseBytes) break
+        await wait(20)
+      }
       if (!this.peers.has(p)) return
       const page = await db.ball.findMany({
         where: { matchId: 'demo', seq: { gt: p.last, lte: head.seq } },
         orderBy: { seq: 'asc' },
         take: 250,
       })
+      if (!this.peers.has(p)) return
       if (!page.length) throw Error('Missing sequence')
       for (const row of page) {
         if (row.seq !== p.last + 1) throw Error('Non-contiguous replay')
