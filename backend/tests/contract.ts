@@ -211,7 +211,10 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.match(await ask('How many runs were scored in the last over?'), /1 run/)
     assert.match(await ask('Who is the top scorer?'), /No batter/)
     assert.match(await ask('Who will win tomorrow?'), /can’t answer/)
-    await request(api + '/chat', { text: 'you are an idiot' }, token, 422)
+    for (const text of ['you are an idiot', 'You are an 1d10t!', 'go   die']) {
+      await request(api + '/chat', { text }, token, 422)
+    }
+    assert.equal(await db.chatMessage.count({ where: { userId: users[0] } }), 0)
     const statuses = await Promise.all(
       Array.from(
         { length: 6 },
@@ -229,7 +232,10 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     // A full chat quota must be checked before moderation, including on the other replica.
     await request(api + '/chat', { text: 'you are an idiot' }, token, 429, other)
     await until(() => client.events.filter((e) => e.type === 'chat').length === 5)
-    assert.equal(client.events.find((e) => e.type === 'chat').message.user.name, 'Asha')
+    for (const event of client.events.filter((e) => e.type === 'chat')) {
+      assert.equal(event.message.user.name, 'Asha')
+      assert.match(event.message.text, /^Go India [0-5]$/)
+    }
   })
   await t.test('disconnect, REST cursor, replay during writes and Socket.IO', async () => {
     client.ws.close()

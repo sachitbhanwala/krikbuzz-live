@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Prisma } from '@prisma/client'
@@ -18,7 +18,7 @@ Object.assign(process.env, {
 const { db } = await import('../src/config.js')
 const { broadcast, Broadcast } = await import('../src/broadcast.js')
 const { quota, day } = await import('../src/provider.js')
-const { highlights } = await import('../src/ai.js')
+const { highlights, answer, facts, abusive } = await import('../src/ai.js')
 const { tick } = await import('../src/match.js')
 const { createApp } = await import('../src/app.js')
 const outcomes: Outcome[] = [0, 1, 2, 3, 4, 6, 'Wd', 'Nb', 'B', 'Lb', 'W']
@@ -28,28 +28,66 @@ const book = {
   bowling: [1, 2],
 }
 
+const where = { id: 1 }
+
+async function resetBudget(t: TestContext) {
+  const previous = await db.aiBudget.findUniqueOrThrow({ where })
+  t.after(async () => {
+    await db.aiBudget.update({
+      where,
+      data: {
+        ...previous,
+        book: previous.book === null ? Prisma.DbNull : (previous.book as Prisma.InputJsonValue),
+      },
+    })
+    await db.$disconnect()
+  })
+  await db.aiBudget.update({
+    where,
+    data: { requests: [], refreshes: [], book: Prisma.DbNull, bookAt: null, blockedUntil: null },
+  })
+}
+
+test('a provider cooldown keeps questions, chat and commentary local until it expires', async (t) => {
+  await resetBudget(t)
+  const { delivery, state } = deliver(initial(), 4)
+  const recorded = facts(state, delivery, null)
+  let limited = true
+  const model = t.mock.method(globalThis, 'fetch', async () =>
+    limited
+      ? new Response(null, { status: 429, headers: { 'Retry-After': '120' } })
+      : Response.json({ candidates: [{ content: { parts: [{ text: '{"abusive":true}' }] } }] }),
+  )
+  const before = Date.now()
+  assert.equal(
+    await answer('Who is the top scorer?', recorded),
+    'Rohit Sharma has the top score of 4 runs.',
+  )
+  const { blockedUntil, requests } = await db.aiBudget.findUniqueOrThrow({ where })
+  assert.ok(blockedUntil && blockedUntil.getTime() >= before + 120000)
+  assert.equal(requests.length, 1)
+
+  limited = false
+  assert.equal(await abusive('Great batting'), false)
+  assert.equal(await abusive('1d10t!'), true)
+  assert.equal(await answer('What is the score?', recorded), recorded.score)
+  const cold = new Broadcast()
+  await cold.ready()
+  assert.equal(cold.render(delivery), null)
+  assert.equal(model.mock.callCount(), 1)
+
+  await db.aiBudget.update({ where, data: { blockedUntil: new Date(0) } })
+  assert.equal(await abusive('a provider-only violation'), true)
+  assert.equal(model.mock.callCount(), 2)
+})
+
 test(
   'one shared Gemini composition covers four feeds and survives a restart',
   { timeout: 20000 },
   async (t) => {
     const app = await createApp(false)
-    const where = { id: 1 }
-    const previous = await db.aiBudget.findUniqueOrThrow({ where })
-    t.after(async () => {
-      await app.close()
-      await db.aiBudget.update({
-        where,
-        data: {
-          ...previous,
-          book: previous.book === null ? Prisma.DbNull : (previous.book as Prisma.InputJsonValue),
-        },
-      })
-      await db.$disconnect()
-    })
-    await db.aiBudget.update({
-      where,
-      data: { requests: [], refreshes: [], book: Prisma.DbNull, bookAt: null, blockedUntil: null },
-    })
+    t.after(() => app.close())
+    await resetBudget(t)
     let release!: () => void
     const held = new Promise<void>((resolve) => {
       release = resolve

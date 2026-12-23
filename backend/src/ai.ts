@@ -5,17 +5,25 @@ import { line, recap } from './broadcast.js'
 import { z } from 'zod'
 
 export async function abusive(text: string) {
-  const clean = text
-    .toLowerCase()
+  const normalized = text
     .normalize('NFKC')
-    .replace(/[\u200b-\u200f]/g, '')
-    .replace(
-      /[@4301$!]/g,
-      (c) => ({ '@': 'a', 4: 'a', 3: 'e', 0: 'o', 1: 'i', $: 's', '!': 'i' })[c] ?? c,
-    )
+    .toLowerCase()
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+  // Treat an exclamation mark inside a word as a possible i, but preserve
+  // punctuation at the end so it doesn't erase the word boundary.
+  const clean = normalized.replace(
+    /[@4301$]|!(?=[a-z01])/g,
+    (c) => ({ '@': 'a', 4: 'a', 3: 'e', 0: 'o', 1: 'i', $: 's', '!': 'i' })[c] ?? c,
+  )
   const bad =
     /\b(f+u+c+k+\w*|sh[i1]t\w*|bitch\w*|assholes?|bastards?|idiots?|morons?|losers?|stupid|dumbass|scum|retard\w*|cunt\w*|dickhead\w*|nigg(?:er|a)s?|chutiya\w*|madarchod\w*|bhenchod\w*|gandu\w*|kys|kill (?:you|yourself|him|her|them)|go die|i hate you|you (?:suck|are trash|are useless))\b/i
-  if (bad.test(text) || bad.test(clean) || /f[\W_]*u[\W_]*c[\W_]*k|m[o0]therf[u*]ck/i.test(clean))
+  if (
+    bad.test(text) ||
+    bad.test(normalized) ||
+    bad.test(clean) ||
+    /f[\W_]*u[\W_]*c[\W_]*k|m[o0]therf[u*]ck/i.test(clean)
+  )
     return true
   const output = z
     .object({ abusive: z.boolean() })
@@ -52,10 +60,22 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
     extras: c.team + ' have ' + c.extras + ' extras this innings.',
     bowling: !c.finished ? c.bowl[c.bowler].name + ' is bowling for ' + c.fielding + '.' : null,
     overs: c.team + ' have faced ' + overs(c.legalBalls) + ' overs (' + c.legalBalls + ' legal balls).',
-    players: leaders.map((p) => ({
-      name: p.name.toLowerCase(),
-      text: p.name + ' has scored ' + p.runs + ' runs from ' + p.balls + ' balls.',
-    })),
+    // Match surnames against the entire batting lineup, including players
+    // yet to bat. Only players who have come to the crease have an answer.
+    players: cards
+      .flatMap((card) => card.bat)
+      .map((p) => ({
+        name: p.name.toLowerCase(),
+        text: leaders.includes(p)
+          ? p.name +
+            ' has scored ' +
+            p.runs +
+            (p.runs === 1 ? ' run' : ' runs') +
+            ' from ' +
+            p.balls +
+            (p.balls === 1 ? ' ball.' : ' balls.')
+          : null,
+      })),
     batter: c.finished ? null : bat.name + ' is on ' + bat.runs + ' from ' + bat.balls + ' balls.',
     bowler: best[0].wickets
       ? tied(bowlers) +
