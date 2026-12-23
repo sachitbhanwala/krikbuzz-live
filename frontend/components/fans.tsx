@@ -341,6 +341,7 @@ export function Chat({ fan, login, online, large = false }: Props & { large?: bo
 }
 type SpeechInput = {
   lang: string
+  interimResults: boolean
   start: () => void
   abort: () => void
   onresult: (e: { results: { transcript: string }[][] }) => void
@@ -351,6 +352,16 @@ type SpeechWindow = Window & {
   SpeechRecognition?: new () => SpeechInput
   webkitSpeechRecognition?: new () => SpeechInput
 }
+// Format locally when recognition ends, without sending a draft to the match API.
+function formatSpokenQuestion(text: string) {
+  const words = text.trim().replace(/[\s?.,!]+$/, '')
+  if (/^who(?: is|['’]s) (?:the strike|the striker|on the strike)$/i.test(words))
+    return 'Who is on strike?'
+  const question =
+    /^(?:who|what|whats|whos|when|where|which|why|how|is|are|was|were|do|does|did|can|could|will|would|has|have|should)\b/i
+  if (!question.test(words) || words.length >= 350) return text
+  return words[0].toUpperCase() + words.slice(1) + '?'
+}
 export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   const client = useQueryClient()
   const { id, base } = useFixture()
@@ -359,7 +370,8 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     [listening, listen] = useState(false)
   const [thread, chat] = useState<{ q: string; a: string }[]>([])
   const [error, fail] = useState('')
-  const speech = useRef<SpeechInput | null>(null)
+  const draft = useRef<HTMLInputElement>(null)
+  const speech = useRef<{ engine: SpeechInput; text: string } | null>(null)
   const currentBall = useRef(seq)
   currentBall.current = seq
   const log = useRef<HTMLDivElement>(null)
@@ -369,14 +381,19 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     () => () => {
       const active = speech.current
       speech.current = null
-      active?.abort()
+      active?.engine.abort()
     },
     [],
   )
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [thread])
+  useEffect(() => {
+    const input = draft.current
+    if (input && listening) input.scrollLeft = input.scrollWidth
+  }, [question, listening])
   async function ask(q: string) {
+    if (speech.current) return
     const delivery = currentBall.current
     if (!q.trim() || pending || !online || delivery === undefined) return
     work(true)
@@ -397,13 +414,18 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
       work(false)
     }
   }
+  function finishSpeech() {
+    const active = speech.current
+    speech.current = null
+    listen(false)
+    if (active?.text) set(formatSpokenQuestion(active.text))
+  }
   function record() {
     if (!Recognition) return
     const previous = speech.current
     if (previous) {
-      speech.current = null
-      listen(false)
-      previous.abort()
+      finishSpeech()
+      previous.engine.abort()
       return
     }
     function unavailable() {
@@ -415,24 +437,25 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     try {
       const engine = new Recognition()
       engine.lang = 'en-IN'
-      speech.current = engine
+      engine.interimResults = true
+      const session = { engine, text: '' }
+      speech.current = session
+      const prefix = question.trimEnd().replace(/\?$/, '')
       engine.onresult = (e) => {
-        if (speech.current !== engine) return
-        const text = e.results[0]?.[0]?.transcript?.trim()
-        if (!text) return unavailable()
-        speech.current = null
-        listen(false)
-        set(text)
-        void ask(text)
+        if (speech.current !== session) return
+        // Each event contains the whole session, including revised partial words.
+        const text = Array.from(e.results, (result) => result[0]?.transcript.trim())
+          .filter(Boolean)
+          .join(' ')
+        if (!text) return
+        session.text = [prefix, text].filter(Boolean).join(' ').slice(0, 350)
+        set(session.text)
       }
       engine.onerror = () => {
-        if (speech.current === engine) unavailable()
+        if (speech.current === session) unavailable()
       }
       engine.onend = () => {
-        if (speech.current === engine) {
-          speech.current = null
-          listen(false)
-        }
+        if (speech.current === session) finishSpeech()
       }
       listen(true)
       engine.start()
@@ -465,7 +488,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           'What is the current run rate?',
           'Who is on strike?',
         ].map((q) => (
-          <button key={q} onClick={() => ask(q)} disabled={pending || !online}>
+          <button key={q} onClick={() => ask(q)} disabled={listening || pending || !online}>
             {q}
           </button>
         ))}
@@ -483,6 +506,8 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
         }}
       >
         <input
+          ref={draft}
+          readOnly={listening || pending}
           aria-label="Ask the match"
           value={question}
           onChange={(e) => set(e.target.value)}
@@ -503,7 +528,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
             <Mic size={18} />
           </Button>
         )}
-        <Button aria-label="Ask" disabled={pending || !online || !question.trim()}>
+        <Button aria-label="Ask" disabled={listening || pending || !online || !question.trim()}>
           <SendHorizontal size={17} />
         </Button>
       </form>

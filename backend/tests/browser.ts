@@ -76,8 +76,11 @@ try {
       value: class {
         start() {
           if (++attempts === 1) throw new Error('Microphone denied')
-          if (attempts === 2) return
-          queueMicrotask(() => this.onresult({ results: [[{ transcript: 'What is the score?' }]] }))
+          if (this.interimResults) this.onresult({results: [[{transcript:'who is the strike'}]]})
+          window.finishSpeech = (text) => {
+            this.onresult({results: [[{transcript:'What is'}], [{transcript:text}]]})
+            this.onend()
+          }
         }
         abort() {}
       },
@@ -285,9 +288,24 @@ try {
   await voice.press('Enter')
   await page.getByRole('alert').filter({ hasText: 'microphone access' }).waitFor()
   await voice.press('Enter')
+  const draft = dialog.getByRole('textbox', { name: 'Ask the match' })
+  assert.equal(await draft.inputValue(), 'who is the strike')
   await button('Stop listening').press('Enter')
+  assert.equal(await draft.inputValue(), 'Who is on strike?')
+  await draft.fill('')
   assert.equal(posts.get('ask'), 2)
   await voice.press('Enter')
+  await page.evaluate('window.finishSpeech("the store.")')
+  await voice.waitFor()
+  assert.equal(await draft.inputValue(), 'What is the store?')
+  await draft.fill('')
+  await voice.press('Enter')
+  await page.evaluate('window.finishSpeech("the store?")')
+  await voice.waitFor()
+  assert.equal(await draft.inputValue(), 'What is the store?')
+  assert.equal(posts.get('ask'), 2, 'speech must wait for explicit submission')
+  await draft.fill('What is the score?')
+  await dialog.getByRole('button', { name: 'Ask', exact: true }).click()
   await page.getByRole('log', { name: 'Match answers' }).getByText('What is the score?').waitFor()
   assert.equal(posts.get('ask'), 3)
   await page.keyboard.press('Escape')
