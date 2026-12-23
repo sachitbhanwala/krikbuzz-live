@@ -1,7 +1,7 @@
 import { WindowLimit } from './limits.js'
 import { notifyWicket } from './push.js'
-import type { Prisma } from '@prisma/client'
-import { db, HttpError, report } from './config.js'
+import type { Match, Prisma } from '@prisma/client'
+import { db, env, HttpError, report } from './config.js'
 import {
   fixtures,
   fixtureFor,
@@ -15,7 +15,7 @@ import {
 } from './cricket.js'
 import { asBall, Hub, snapshot } from './hub.js'
 import { highlights, answer, facts, abusive } from './ai.js'
-import { broadcast, line } from './broadcast.js'
+import { broadcast, deliveryCall, line } from './broadcast.js'
 
 const userSelect = { id: true, name: true }
 const include = { user: { select: userSelect } }
@@ -30,9 +30,8 @@ export async function bootstrap() {
   }
 }
 async function lock(tx: Prisma.TransactionClient, matchId: string) {
-  const where = { id: matchId }
-  await tx.$queryRaw`SELECT id FROM "Match" WHERE id = ${matchId} FOR UPDATE`
-  const match = await tx.match.findUniqueOrThrow({ where })
+  const [match] = await tx.$queryRaw<Match[]>`SELECT * FROM "Match" WHERE id = ${matchId} FOR UPDATE`
+  if (!match) throw new HttpError(404, 'Match not found.')
   return { match, state: match.state as unknown as State }
 }
 export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId = 'demo') {
@@ -46,7 +45,7 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
     const { state, delivery, overTotal, settle } = deliver(prev, forced)
     const { round, innings, over } = delivery
     const seq = match.seq + 1
-    const text = broadcast.render(delivery)
+    const text = env.GEMINI_COMMENTARY === 'cached' ? broadcast.render(delivery) : null
     const ball = await tx.ball.create({
       data: {
         ...delivery,
@@ -95,12 +94,13 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
       settled: { round, innings, over, actual: overTotal, finished: state.current.finished },
     })
   }
-  // A warm book needs no extra database write or socket patch.
+  // Publish the score first. Persist any later call for ordered replay.
   void broadcast
     .ready()
     .then(async () => {
       if (ball.ai) return
-      const text = broadcast.render(delivery)
+      const individual = env.GEMINI_COMMENTARY === 'delivery' ? await deliveryCall(delivery) : null
+      const text = individual ?? broadcast.render(delivery)
       if (!text) return
       await db.ball.update({ where: { id: ball.id }, data: { commentary: text, ai: true } })
       hub.publish({ type: 'commentary', matchId, seq: ball.seq, commentary: text })
@@ -121,7 +121,7 @@ export function simulate(hub: Hub) {
   // One timer per fixture. PostgreSQL still arbitrates concurrent replicas.
   let stopped = false
   const timers = new Map<string, NodeJS.Timeout>()
-  for (const { id, interval } of fixtures) {
+  for (const [index, { id, interval }] of fixtures.entries()) {
     const check = async () => {
       let delay = 250
       try {
@@ -138,7 +138,8 @@ export function simulate(hub: Hub) {
       }
       if (!stopped) timers.set(id, setTimeout(check, delay))
     }
-    void check()
+    // Give demo the first slot and avoid four simultaneous transaction bursts.
+    timers.set(id, setTimeout(check, index * 150))
   }
   return () => {
     stopped = true

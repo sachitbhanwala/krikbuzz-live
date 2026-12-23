@@ -365,7 +365,14 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   const log = useRef<HTMLDivElement>(null)
   const w = window as SpeechWindow
   const Recognition = w.SpeechRecognition ?? w.webkitSpeechRecognition
-  useEffect(() => () => speech.current?.abort(), [])
+  useEffect(
+    () => () => {
+      const active = speech.current
+      speech.current = null
+      active?.abort()
+    },
+    [],
+  )
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [thread])
@@ -392,24 +399,51 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   }
   function record() {
     if (!Recognition) return
-    if (listening) return speech.current?.abort()
-    const engine = new Recognition()
-    engine.lang = 'en-IN'
-    speech.current = engine
-    engine.onresult = (e) => {
-      set(e.results[0][0].transcript)
-      void ask(e.results[0][0].transcript)
+    const previous = speech.current
+    if (previous) {
+      speech.current = null
+      listen(false)
+      previous.abort()
+      return
     }
-    engine.onerror = () => fail('Voice input unavailable. Check microphone access or type a question.')
-    engine.onend = () => listen(false)
+    function unavailable() {
+      speech.current = null
+      listen(false)
+      fail('Voice input unavailable. Check microphone access or type a question.')
+    }
     fail('')
-    listen(true)
-    engine.start()
+    try {
+      const engine = new Recognition()
+      engine.lang = 'en-IN'
+      speech.current = engine
+      engine.onresult = (e) => {
+        if (speech.current !== engine) return
+        const text = e.results[0]?.[0]?.transcript?.trim()
+        if (!text) return unavailable()
+        speech.current = null
+        listen(false)
+        set(text)
+        void ask(text)
+      }
+      engine.onerror = () => {
+        if (speech.current === engine) unavailable()
+      }
+      engine.onend = () => {
+        if (speech.current === engine) {
+          speech.current = null
+          listen(false)
+        }
+      }
+      listen(true)
+      engine.start()
+    } catch {
+      unavailable()
+    }
   }
   return (
     <div className="ask">
       <p>Ask about this match. Answers use recorded deliveries and the scorecard.</p>
-      <div className="thread" ref={log} role="log">
+      <div className="thread" ref={log} role="log" aria-label="Match answers">
         {thread.map((v, i) => (
           <div key={i}>
             <p>{v.q}</p>
@@ -420,6 +454,9 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           </div>
         ))}
       </div>
+      <span role="status" className="sr-only">
+        {listening ? 'Listening' : pending ? 'Checking the scorecard' : ''}
+      </span>
       <div className="examples">
         {[
           'Who is the top scorer?',
@@ -459,7 +496,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
             type="button"
             variant="icon"
             aria-pressed={listening}
-            aria-label="Ask by voice"
+            aria-label={listening ? 'Stop listening' : 'Ask by voice'}
             onClick={record}
             disabled={pending || !online}
           >

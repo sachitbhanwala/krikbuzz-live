@@ -45,3 +45,15 @@ test('daily budget reserves commentary, limits retries and survives a cooldown',
   assert.equal(reservation({ ...empty, blockedUntil: ago(-60000) }, now, false), null)
   assert.ok(reservation({ ...empty, blockedUntil: ago(1) }, now, false))
 })
+
+test('delivery requests leave quota for questions and chat', () => {
+  const now = new Date()
+  const warm = { ...empty, book: {}, bookAt: now }
+  assert.ok(reservation(warm, now, false, true))
+  const recent = { ...warm, requests: [now] }
+  assert.equal(reservation(recent, now, false, true), null)
+  assert.ok(reservation(recent, now, false))
+  const older = { ...warm, requests: [new Date(+now - 90000), new Date(+now - 120000)] }
+  assert.equal(reservation(older, now, false, true), null)
+  assert.ok(reservation(older, now, false))
+})

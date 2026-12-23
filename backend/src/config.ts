@@ -27,6 +27,7 @@ export const env = z
     PORT: z.coerce.number().int().default(4080),
     REDIS_URL: z.string().optional(),
     GEMINI_API_KEY: z.string().optional(),
+    GEMINI_COMMENTARY: z.enum(['cached', 'delivery']).default('cached'),
     GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
     GEMINI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(0).max(10000).default(4),
     GEMINI_REQUESTS_PER_DAY: z.coerce.number().int().min(0).max(10000).default(15),

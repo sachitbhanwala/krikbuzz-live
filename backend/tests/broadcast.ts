@@ -10,6 +10,7 @@ if (!testUrl || !new URL(testUrl).pathname.endsWith('_test') || testUrl === proc
 Object.assign(process.env, {
   DATABASE_URL: testUrl,
   GEMINI_API_KEY: 'test-only-stub',
+  GEMINI_COMMENTARY: 'cached',
   GEMINI_REQUESTS_PER_MINUTE: '4',
   GEMINI_REQUESTS_PER_DAY: '15',
   VAPID_PRIVATE_KEY: '',
@@ -201,3 +202,61 @@ test(
     assert.equal((await db.aiBudget.findUniqueOrThrow({ where })).requests.length, 15)
   },
 )
+
+test('individual commentary follows the live ball and rejects invented scores', async (t) => {
+  const { env } = await import('../src/config.js')
+  const mode = env.GEMINI_COMMENTARY
+  env.GEMINI_COMMENTARY = 'delivery'
+  t.after(() => {
+    env.GEMINI_COMMENTARY = mode
+  })
+  const app = await createApp(false)
+  t.after(() => app.close())
+  await resetBudget(t)
+  await db.aiBudget.update({ where, data: { book, bookAt: new Date() } })
+  const publish = t.mock.method(app.hub, 'publish')
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const replies: string[] = []
+  const model = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const input = JSON.parse(JSON.parse(String(init.body)).contents[0].parts[0].text)
+    const commentary =
+      input.starts[0] + input.endings[0] + (replies.length ? ' Score: 999/0.' : input.suffixes[1])
+    replies.push(commentary)
+    await held
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ commentary }) }] } }],
+    })
+  })
+  const first = await tick(app.hub, true, 4)
+  const second = await tick(app.hub, true, 'Wd')
+  assert.ok(first && second && !first.ai && !second.ai)
+  assert.equal(publish.mock.calls.filter((c) => c.arguments[0].type === 'ball').length, 2)
+  release()
+  for (
+    let i = 0;
+    i < 150 && publish.mock.calls.filter((c) => c.arguments[0].type === 'commentary').length < 2;
+    i++
+  )
+    await wait(20)
+  assert.equal(model.mock.callCount(), 2)
+  const saved = await db.ball.findMany({
+    where: { matchId: 'demo', seq: { in: [first.seq!, second.seq!] } },
+  })
+  assert.equal(saved.length, 2)
+  assert.ok(saved.some((b) => b.commentary === replies[0]))
+  for (const b of saved) {
+    assert.ok(b.ai && b.commentary.includes(b.batter) && !b.commentary.includes('999/0'))
+    assert.match(b.commentary, b.extraType ? /wide/i : /four/i)
+    assert.ok(
+      publish.mock.calls.some(
+        (c) =>
+          c.arguments[0].type === 'commentary' &&
+          c.arguments[0].seq === b.seq &&
+          c.arguments[0].commentary === b.commentary,
+      ),
+    )
+  }
+})

@@ -1,5 +1,24 @@
 # Verification and release checklist
 
+## Local review on 23 December 2026
+
+This review uses branch `codex/submission` based on `0918bed`. The public measurement below is for the previously deployed Railway version. No changes were pushed or deployed.
+
+| Check | Evidence |
+| --- | --- |
+| Installation and build | Clean locked install, Prisma client, five migrations on an empty database, TypeScript, production build and formatting checks passed. Node 22.12.0, PostgreSQL 15.14 and Redis 7.4.2 ran on macOS. |
+| M1–M6 | 15 unit tests passed. Integration reported 19 passes including two parent suites, covering HTTP, roles, race conditions, scoring, ordered replay, chat, model handling and subscriptions. Simulated model responses covered delayed and invented commentary. |
+| M7 and bonuses | Headless Chrome passed mobile layouts, keyboard open and dismissal, focus return, accessible names, offline reload and reconnect. Simulated speech covered denial, cancellation and a successful question. Synthetic push tested signup, subscription, worker notification payload and removal. |
+| G1 and G2 | Two local processes shared Redis. All 300 expected deliveries reached 50 sockets over six balls. The p95 was 11 ms, maximum 12 ms, maximum spread 4 ms, longest demo interval 2,258 ms. Reconnect replay passed. The contract suite verified an innings transition with three highlights. |
+| Existing Railway demo | All 500 expected deliveries reached 50 sockets over ten balls. The p95 was 334 ms, maximum 376 ms, maximum spread 189 ms, longest interval 2,299 ms. Replay was contiguous through sequence 77561. An earlier five-ball run reached 1,151 ms. Repeat from the evaluation region after deployment. |
+
+### Outstanding before live sign-off
+
+- Confirm that the deployed revision matches the reviewed source. Run the public check again after deployment. Compare synchronized clocks when interpreting creation-to-arrival times.
+- Confirm a live provider response for commentary, a supported question and chat moderation. A correct local fallback alone cannot prove a provider call. See the README for the difference between cached and delivery modes and their limits.
+- Check a physical phone with notification permission, a signed-in user and VAPID configured. Follow the opt-out test below. Check speech on a supported browser and verify navigation with VoiceOver or TalkBack. The automated tests simulate external services.
+- Docker and Nginx were unavailable in this run. Check the Compose path separately if used for deployment.
+
 ## Verified locally on 22 December 2026
 
 This run used `development` at `4b7918e` with the pull request workflow, dependency pins and push regression changes in this revision. It ran the Node service and static Next.js export directly on macOS with Node 22.12.0, PostgreSQL 15.14 and Redis 7.4.12. No production data or provider credentials were used.
@@ -55,7 +74,7 @@ The Gemini adapter was exercised with a stubbed provider response and fallback b
 
 ## Submission
 
-The supplied portal screenshot asks for a public repository created after 21 December at midnight, genuine commits across five days, a working public URL available through 31 January, a three-line description and a personal declaration. It shows a deadline of 27 December at 11:59 PM IST and says submitted links lock. Confirm the current portal requirements before submitting. The local commits were made on one day. Continue with genuine review, testing, deployment and improvements. Do not backdate commits. Review and understand the project and disclose AI assistance appropriately before making any personal declaration.
+The supplied portal screenshot asks for a public repository created after 21 December at midnight, genuine commits across five days, a working public URL available through 31 January, a three-line description and a personal declaration. It shows a deadline of 27 December at 11:59 PM IST and says submitted links lock. Confirm the current portal requirements before submitting. As of 23 December, the development history spans three author dates (21–23 December). Continue with genuine review, testing, deployment and improvements. Do not backdate commits. Review and understand the project and disclose AI assistance appropriately before making any personal declaration.
 
 ### Suggested three-line description
 

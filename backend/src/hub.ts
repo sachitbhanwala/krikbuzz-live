@@ -113,6 +113,7 @@ async function browserResume(
 }
 const channel = 'krikbuzz:' + new URL(env.DATABASE_URL).pathname
 export class Hub {
+  private reading = new Map<string, Promise<Match>>()
   private peers = new Set<Peer>()
   private source = randomUUID()
   // A different instance or a restart must also invalidate the cached table.
@@ -260,7 +261,16 @@ export class Hub {
     return peer
   }
   private async replay(p: Peer) {
-    const head = await db.match.findUniqueOrThrow({ where: { id: p.matchId } })
+    // Peers are queued before this read. Share only concurrent reads, never
+    // a stale snapshot from a completed handshake.
+    let read = this.reading.get(p.matchId)
+    if (!read) {
+      read = db.match.findUniqueOrThrow({ where: { id: p.matchId } }).finally(() => {
+        if (this.reading.get(p.matchId) === read) this.reading.delete(p.matchId)
+      })
+      this.reading.set(p.matchId, read)
+    }
+    const head = await read
     if (p.last > head.seq) {
       p.send({ type: 'reset', matchId: p.matchId })
       p.last = 0
@@ -320,6 +330,8 @@ export class Hub {
   }
   private local(event: Event) {
     if (!fixtureFor(event.matchId)) return
+    // A peer attaching after this event cannot receive it from the pending queue.
+    if (event.type === 'ball') this.reading.delete(event.matchId)
     if (event.type === 'standings') {
       const rankVersion = randomUUID()
       this.rankVersions.set(event.matchId, rankVersion)

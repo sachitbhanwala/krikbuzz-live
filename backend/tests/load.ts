@@ -3,8 +3,12 @@ import assert from 'node:assert/strict'
 const origins = (process.env.TARGET ?? 'http://localhost:4080').split(',')
 const count = Number(process.env.CLIENTS ?? 50)
 const samples = Number(process.env.BALLS ?? 5)
-const [{ seq }] = await (await fetch(origins[0] + '/api/matches')).json()
+const matches: { id: string; seq: number }[] = await (await fetch(origins[0] + '/api/matches')).json()
+const demo = matches.find((m) => m.id === 'demo')
+assert.ok(demo && Number.isInteger(demo.seq), 'demo must have an integer cursor')
+const { seq } = demo
 const latencies: number[] = []
+const created = new Map<number, number>()
 const times = new Map<number, number[]>()
 // Replay during handshake also has to be contiguous. Measure a common
 // window of fresh deliveries once all clients have finished replaying.
@@ -43,7 +47,10 @@ await Promise.all(
           const list = times.get(last) ?? []
           list.push(time)
           times.set(last, list)
-          latencies.push(time - Date.parse(e.createdAt))
+          const timestamp = Date.parse(e.createdAt)
+          assert.ok(Number.isFinite(timestamp))
+          created.set(last, timestamp)
+          latencies.push(time - timestamp)
           if (last === start + samples) resolve()
         })
       }),
@@ -54,7 +61,10 @@ clients.forEach((ws) => ws.close())
 latencies.sort((a, b) => a - b)
 const max = latencies.at(-1)!
 const spread = Math.max(...[...times.values()].map((v) => Math.max(...v) - Math.min(...v)))
+const stamps = [...created.values()]
+const gaps = stamps.slice(1).map((value, i) => value - stamps[i])
 console.log({
+  maxIntervalMs: Math.max(0, ...gaps),
   clients: count,
   balls: samples,
   received: latencies.length,
@@ -63,4 +73,36 @@ console.log({
   maxSpreadMs: spread,
 })
 assert.equal(latencies.length, count * samples)
+// Rejoin from the start of the measurement window on a new connection.
+// A fresh live ball may arrive during the handshake. It must follow the replay.
+assert.ok(start !== undefined)
+const resume = new WebSocket(origins[0].replace(/^http/, 'ws') + '/ws?matchId=demo&since=' + start)
+try {
+  let cursor = start
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(Error('Replay timed out')), 10000)
+    resume.on('error', reject)
+    resume.on('close', () => {
+      clearTimeout(timeout)
+      reject(Error('Disconnected during replay'))
+    })
+    resume.on('message', (data) => {
+      const e = JSON.parse(data.toString())
+      if (e.type === 'ball') assert.equal(e.seq, ++cursor)
+      if (e.type === 'ready') {
+        clearTimeout(timeout)
+        assert.equal(cursor, e.match.seq)
+        resolve()
+      }
+    })
+  })
+  assert.ok(cursor >= start + samples)
+  console.log('Contiguous replay through seq', cursor)
+} finally {
+  resume.terminate()
+}
+assert.ok(
+  gaps.every((gap) => gap >= 0 && gap <= 3000),
+  'Demo exceeded three seconds between balls',
+)
 assert.ok(latencies[0] >= 0 && max < 1000, 'Clock skew or latency over budget')

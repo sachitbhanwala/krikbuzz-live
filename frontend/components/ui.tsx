@@ -4,7 +4,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { X } from 'lucide-react'
-import type { ReactNode, ComponentProps } from 'react'
+import { useRef, type ReactNode, type ComponentProps } from 'react'
 
 const variants = cva('btn', {
   variants: { variant: { default: 'primary', outline: 'outlineBtn', ghost: 'ghost', icon: 'iconBtn' } },
@@ -28,6 +28,7 @@ export function Modal({
   children: ReactNode
   close: () => void
 }) {
+  const opener = useRef(typeof document === 'undefined' ? null : document.activeElement)
   return (
     <Dialog.Root
       open
@@ -37,7 +38,16 @@ export function Modal({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="modal card" aria-describedby={undefined}>
+        <Dialog.Content
+          className="modal card"
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            if (opener.current instanceof HTMLElement && opener.current.isConnected) {
+              event.preventDefault()
+              opener.current.focus()
+            }
+          }}
+        >
           <div className="row justify-between">
             <Dialog.Title className="heading">{title}</Dialog.Title>
             <Dialog.Close asChild>

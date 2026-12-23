@@ -17,6 +17,7 @@ x-api: &api
     VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
     VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
     VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+    GEMINI_COMMENTARY: ${GEMINI_COMMENTARY:-cached}
     GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
     GEMINI_BASE_URL: ${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
   depends_on:

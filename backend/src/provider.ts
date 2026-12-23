@@ -11,7 +11,7 @@ export const enabled = Boolean(
 
 // Count attempts, including failures. Keep one daily slot for commentary when
 // the book is missing or due for renewal. A bad response cannot cause a retry loop.
-export function reservation(row: AiBudget, now: Date, broadcast: boolean) {
+export function reservation(row: AiBudget, now: Date, broadcast: boolean, delivery = false) {
   const age = (d: Date) => now.getTime() - d.getTime()
   const requests = row.requests.filter((d) => age(d) < day)
   const refreshes = row.refreshes.filter((d) => age(d) < day)
@@ -20,11 +20,14 @@ export function reservation(row: AiBudget, now: Date, broadcast: boolean) {
   const recent = refreshes.some((d) => age(d) < minute)
   if (broadcast && (fresh || refreshes.length >= 2 || recent)) return null
   const reserve = !broadcast && !fresh && refreshes.length < 2 ? 1 : 0
+  // A continuous simulator must not spend the last fan slots.
+  const fanReserve = delivery ? Math.ceil(env.GEMINI_REQUESTS_PER_DAY / 2) : 0
   // The current refresh already occupies its minute slot until the retry can run.
   const minuteReserve = recent ? 0 : reserve
   if (
-    requests.length >= env.GEMINI_REQUESTS_PER_DAY - reserve ||
-    requests.filter((d) => age(d) < minute).length >= env.GEMINI_REQUESTS_PER_MINUTE - minuteReserve
+    requests.length >= env.GEMINI_REQUESTS_PER_DAY - reserve - fanReserve ||
+    requests.filter((d) => age(d) < minute).length >=
+      env.GEMINI_REQUESTS_PER_MINUTE - minuteReserve - Number(delivery)
   )
     return null
   requests.push(now)
@@ -33,13 +36,13 @@ export function reservation(row: AiBudget, now: Date, broadcast: boolean) {
 }
 
 export const quota = {
-  async claim(broadcast: boolean) {
+  async claim(broadcast: boolean, delivery = false) {
     return db.$transaction(async (tx) => {
       // Serialize reservations across processes. No provider I/O while holding the lock.
       await tx.$queryRaw`SELECT id FROM "AiBudget" WHERE id = 1 FOR UPDATE`
       const row = await tx.aiBudget.findUniqueOrThrow({ where })
       const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
-      const data = reservation(row, now, broadcast)
+      const data = reservation(row, now, broadcast, delivery)
       if (data) await tx.aiBudget.update({ where, data })
       const last = row.refreshes.at(-1)
       const refreshing = last && +now - +last < broadcastTimeout

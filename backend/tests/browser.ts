@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core'
-import { randomUUID } from 'node:crypto'
+import { generateVAPIDKeys } from 'web-push'
+import { randomUUID, randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 const url = process.env.TEST_DATABASE_URL
@@ -7,6 +8,12 @@ if (!url || !new URL(url).pathname.endsWith('_test') || url === process.env.DATA
   throw Error('Set a separate *_test database')
 process.env.DATABASE_URL = url
 process.env.GEMINI_API_KEY = ''
+const vapid = generateVAPIDKeys()
+Object.assign(process.env, {
+  VAPID_PUBLIC_KEY: vapid.publicKey,
+  VAPID_PRIVATE_KEY: vapid.privateKey,
+  VAPID_SUBJECT: 'mailto:browser@example.test',
+})
 const port = Number(process.env.BROWSER_TEST_PORT || 4489)
 const origin = 'http://127.0.0.1:' + port
 process.env.PUBLIC_ORIGIN = origin
@@ -62,6 +69,20 @@ try {
     },
     { times: 1 },
   )
+  // Exercise the browser speech API boundary without recording audio.
+  await page.addInitScript(`(() => {
+    let attempts = 0
+    Object.defineProperty(window, 'SpeechRecognition', {
+      value: class {
+        start() {
+          if (++attempts === 1) throw new Error('Microphone denied')
+          if (attempts === 2) return
+          queueMicrotask(() => this.onresult({ results: [[{ transcript: 'What is the score?' }]] }))
+        }
+        abort() {}
+      },
+    })
+  })()`)
   await page.goto(origin)
   await page.locator('.live:not(.paused)').waitFor()
   await page.evaluate(() => document.fonts.ready)
@@ -95,6 +116,58 @@ try {
   await page.getByLabel('Password').fill(password)
   await page.locator('.account .primary').click()
   await button('Profile').waitFor()
+  // Stub the external push service only. Exercise authenticated registration,
+  // the actual service worker's push handler and server-side removal.
+  const device = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/' + randomUUID(),
+    keys: { p256dh: generateVAPIDKeys().publicKey, auth: randomBytes(16).toString('base64url') },
+  }
+  await page.evaluate((data) => {
+    const sub = {
+      toJSON() {
+        return data
+      },
+      async unsubscribe() {
+        return true
+      },
+    }
+    Object.assign(PushManager.prototype, {
+      async subscribe() {
+        return sub
+      },
+      async getSubscription() {
+        return sub
+      },
+    })
+  }, device)
+  await button('Wicket alerts').click()
+  await button('Enable wicket alerts').click()
+  await page.getByText('Background wicket alerts enabled').waitFor()
+  const where = { endpoint: device.endpoint }
+  assert.deepEqual((await db.pushSubscription.findUniqueOrThrow({ where })).matchIds, ['demo'])
+  const worker = context.serviceWorkers()[0]
+  const notification = await worker.evaluate(`(async () => {
+    const payload = {title:'India · Wicket!',body:'Bowled!',tag:'demo-ball-7',matchId:'demo'}
+    let shown
+    self.registration.showNotification = async (title, options) => { shown = { title, ...options } }
+    const event = new PushEvent('push',{data: JSON.stringify(payload)})
+    event.waitUntil = () => {}
+    self.dispatchEvent(event)
+    delete self.registration.showNotification
+    return shown
+  })()`)
+  assert.deepEqual(notification, {
+    title: 'India · Wicket!',
+    body: 'Bowled!',
+    tag: 'demo-ball-7',
+    data: { matchId: 'demo' },
+    icon: '/icon-192.png',
+  })
+  await button('Wicket alerts').click()
+  await button('Turn off alerts').click()
+  await page.waitForFunction(() => !localStorage.getItem('alerts'))
+  assert.equal(await db.pushSubscription.count({ where }), 0)
+
   await page.locator('.narrowOnly .choices button').nth(1).click()
   await page.route(
     '**/api/matches/demo/predictions',
@@ -185,7 +258,15 @@ try {
   await page.locator('.pick').getByText('+10 pts').nth(1).waitFor()
   assert.equal(count('leaderboard'), 3, 'catch up exactly once when shown')
   assert.equal(count('predictions'), 1, 'recover a missed pick once')
-  await button('Ask').click()
+  const opener = page.locator('nav.bottom').getByRole('button', { name: 'Ask' })
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Ask the match' })
+  await dialog.waitFor()
+  const accessible = await dialog.ariaSnapshot()
+  assert.match(accessible, /textbox "Ask the match"/)
+  assert.match(accessible, /button "Ask by voice"/)
+  assert.match(accessible, /log "Match answers"/)
   await button('Who is the top scorer?').click()
   await page.locator('.thread>div>div').waitFor()
   console.log('Answer:', await page.locator('.thread').innerText())
@@ -200,7 +281,21 @@ try {
   await button('Who is the top scorer?').click()
   await page.locator('.thread>div>div').nth(2).waitFor()
   assert.equal(posts.get('ask'), 2, 'refresh answers after a delivery')
+  const voice = button('Ask by voice')
+  await voice.press('Enter')
+  await page.getByRole('alert').filter({ hasText: 'microphone access' }).waitFor()
+  await voice.press('Enter')
+  await button('Stop listening').press('Enter')
+  assert.equal(posts.get('ask'), 2)
+  await voice.press('Enter')
+  await page.getByRole('log', { name: 'Match answers' }).getByText('What is the score?').waitFor()
+  assert.equal(posts.get('ask'), 3)
   await page.keyboard.press('Escape')
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.closest('nav.bottom') !== null &&
+      document.activeElement?.textContent === 'Ask',
+  )
   await page.locator('nav.bottom').getByText('Home').click()
   for (const t of ['Scorecard', 'Commentary', 'Stats', 'Overview']) {
     await button(t).click()

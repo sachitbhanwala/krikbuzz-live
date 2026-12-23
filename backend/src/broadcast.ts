@@ -36,6 +36,33 @@ export function line(b: Delivery) {
   const phrases = endings[outcome(b)]
   return b.bowler + ' to ' + b.batter + ' — ' + phrases[(b.over + b.ball) % phrases.length]
 }
+// Let the model compose the call from facts in this delivery. Never render
+// arbitrary model text or a statistic that did not come from the scorer.
+let nextAttempt = 0
+export async function deliveryCall(ball: Delivery) {
+  if (!enabled || Date.now() < nextAttempt) return null
+  const claim = await quota.claim(false, true)
+  if (!claim.allowed) {
+    nextAttempt = Math.max(Date.now() + 60000, claim.retryAt)
+    return null
+  }
+  const endingsForBall = endings[outcome(ball)]
+  const starts = openings.map((s) => s.replace('{bowler}', ball.bowler).replace('{batter}', ball.batter))
+  const suffixes = ['', ` Score: ${ball.score}/${ball.wickets}.`]
+  const result = await requestModel(
+    'Write one cricket radio line for this delivery only. Concatenate exactly one supplied start, one ending and one optional suffix verbatim. Return {"commentary":"the line"}.',
+    { ball, starts, endings: endingsForBall, suffixes },
+    4000,
+  )
+  const output = z.object({ commentary: z.string() }).safeParse(result)
+  if (!output.success) return null
+  const text = output.data.commentary
+  return starts.some((start) =>
+    endingsForBall.some((end) => suffixes.some((suffix) => text === start + end + suffix)),
+  )
+    ? text
+    : null
+}
 const choices = (n: number, max: number) =>
   z
     .array(z.number().int().min(0).max(max))
