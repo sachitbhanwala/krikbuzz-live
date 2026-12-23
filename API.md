@@ -66,7 +66,7 @@ The web app also opts into Socket.IO recovery with `sync=1`. It sends the earlie
 
 | Event | Meaning |
 | --- | --- |
-| ball | Includes seq, matchId, round, innings, over, ball, batter, bowler, runs, extras, extraType, legal, totalRuns, wicket, score, wickets, legalBalls, runRate, commentary, ai and createdAt. The native stream sends a compact delivery. Live Socket.IO frames for the UI additionally include the full match snapshot. |
+| ball | Includes seq, matchId, round, innings, over, ball, batter, bowler, runs, extras, extraType, legal, totalRuns, wicket, score, wickets, legalBalls, runRate, commentary, ai and createdAt. The native stream sends a compact delivery with fanoutAt (Unix milliseconds at first frame serialization on this gateway). Replayed frames retain the original createdAt. Live Socket.IO frames for the UI additionally include the full match snapshot. |
 | ready | Replay is complete through the attached match snapshot. A reconnect may receive this before newer buffered deliveries. |
 | commentary | A replacement line after cold start or individual generation, keyed by matchId and seq. Does not advance the cursor. ai=true on a stored ball means it uses a validated individual or cached Gemini call. |
 | standings | A new fan joined the board or picks were scored or voided. In the latter case, `settled` contains `{round, innings, over, actual, finished}` for updating cached picks. |

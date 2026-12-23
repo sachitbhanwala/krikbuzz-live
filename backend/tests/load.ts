@@ -1,4 +1,5 @@
 import { WebSocket } from 'ws'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import assert from 'node:assert/strict'
 const origins = (process.env.TARGET ?? 'http://localhost:4080').split(',')
 const count = Number(process.env.CLIENTS ?? 50)
@@ -15,6 +16,12 @@ const times = new Map<number, number[]>()
 let ready = 0
 let highest = seq
 let start: number | undefined
+const loop = monitorEventLoopDelay({ resolution: 10 })
+loop.enable()
+const edges = new Set<string>()
+const lateClients = new Set<number>()
+const serverTimes: number[] = []
+const afterFanout: number[] = []
 const clients = Array.from(
   { length: count },
   (_, i) =>
@@ -29,8 +36,12 @@ const timer = setTimeout(
 )
 await Promise.all(
   clients.map(
-    (ws) =>
+    (ws, index) =>
       new Promise<void>((resolve, reject) => {
+        ws.on('upgrade', (response) => {
+          const edge = response.headers['x-railway-edge']
+          if (typeof edge === 'string') edges.add(edge)
+        })
         let last = seq
         ws.on('error', reject)
         ws.on('message', (data) => {
@@ -51,12 +62,29 @@ await Promise.all(
           assert.ok(Number.isFinite(timestamp))
           created.set(last, timestamp)
           latencies.push(time - timestamp)
+          if (time - timestamp >= 1000) lateClients.add(index)
+          if (Number.isFinite(e.fanoutAt)) {
+            serverTimes.push(e.fanoutAt - timestamp)
+            afterFanout.push(time - e.fanoutAt)
+          }
+          if (list.length === count && (process.env.DETAIL || Math.max(...list) - timestamp >= 1000)) {
+            const sorted = list.map((t) => t - timestamp).sort((a, b) => a - b)
+            console.log({
+              seq: last,
+              beforeFanoutMs: e.fanoutAt ? e.fanoutAt - timestamp : undefined,
+              minMs: sorted[0],
+              medianMs: sorted[Math.floor(count / 2)],
+              maxMs: sorted.at(-1),
+              late: sorted.filter((ms) => ms >= 1000).length,
+            })
+          }
           if (last === start + samples) resolve()
         })
       }),
   ),
 )
 clearTimeout(timer)
+loop.disable()
 clients.forEach((ws) => ws.close())
 latencies.sort((a, b) => a - b)
 const max = latencies.at(-1)!
@@ -64,6 +92,12 @@ const spread = Math.max(...[...times.values()].map((v) => Math.max(...v) - Math.
 const stamps = [...created.values()]
 const gaps = stamps.slice(1).map((value, i) => value - stamps[i])
 console.log({
+  edges: [...edges],
+  maxProbeLoopMs: Math.round(loop.max / 1e6),
+  lateClients: lateClients.size,
+  maxBeforeFanoutMs: serverTimes.length ? Math.max(...serverTimes) : undefined,
+  maxAfterFanoutMs: afterFanout.length ? Math.max(...afterFanout) : undefined,
+  lateDeliveries: latencies.filter((ms) => ms >= 1000).length,
   maxIntervalMs: Math.max(0, ...gaps),
   clients: count,
   balls: samples,

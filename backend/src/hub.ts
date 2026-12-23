@@ -52,7 +52,8 @@ const disconnectBytes = 4 * 1024 * 1024
 function frame(event: Event) {
   const cached = frames.get(event)
   if (cached) return cached
-  const data = event.type === 'ball' ? { ...event, match: undefined } : event
+  // First native serialization per gateway. Never replace the persisted creation time.
+  const data = event.type === 'ball' ? { ...event, match: undefined, fanoutAt: Date.now() } : event
   const encoded = JSON.stringify(data)
   frames.set(event, encoded)
   return encoded

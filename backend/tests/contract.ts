@@ -178,6 +178,16 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     await until(() => client.seqs().length === 7)
     const first = client.events.find((e) => e.type === 'ball')
     assert.equal(first.extraType, 'Wd')
+    assert.ok(Number.isInteger(first.fanoutAt))
+    assert.ok(
+      Math.abs(first.fanoutAt - Date.parse(first.createdAt)) < 10000,
+      'stored timestamps are UTC',
+    )
+    const stored = await db.ball.findUniqueOrThrow({
+      where: { matchId_seq: { matchId: 'demo', seq: first.seq } },
+    })
+    const { fanoutAt, type, ...wire } = first
+    assert.deepEqual(wire, JSON.parse(JSON.stringify(stored)), 'wire preserves every stored field')
     assert.equal(first.score, 1)
     assert.ok(
       Buffer.byteLength(JSON.stringify(first)) < 1024,
@@ -271,7 +281,23 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     const before = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
     const scenario = initial(round + 1)
     await db.match.update({ where: { id: 'demo' }, data: { round: scenario.round, state: scenario } })
-    for (let i = 0; i < 10; i++) await tick(a.hub, true, 'W')
+    await request(api + '/predictions', { innings: 1, over: 1, bucket: '6-10' }, token, 201)
+    await request(api + '/predictions', { innings: 1, over: 1, bucket: '11+' }, adminToken, 201)
+    for (let i = 0; i < 7; i++) await tick(a.hub, true, 'W')
+    await request(api + '/predictions', { innings: 1, over: 3, bucket: '0-5' }, token, 201)
+    for (let i = 0; i < 3; i++) await tick(a.hub, true, 'W')
+    const picks = await db.prediction.findMany({
+      where: { matchId: 'demo', round: scenario.round },
+      orderBy: { id: 'asc' },
+    })
+    assert.deepEqual(
+      picks.map((p) => [p.points, p.actual, p.void]),
+      [
+        [3, 0, false],
+        [0, 0, false],
+        [null, null, true],
+      ],
+    )
     await tick(a.hub, true, 1)
     const finished = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
     assert.equal(finished.seq, before.seq + 11)

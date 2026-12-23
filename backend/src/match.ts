@@ -1,6 +1,6 @@
 import { WindowLimit } from './limits.js'
 import { notifyWicket } from './push.js'
-import type { Match, Prisma } from '@prisma/client'
+import { Prisma, type Match, type Ball } from '@prisma/client'
 import { db, env, HttpError, report } from './config.js'
 import {
   fixtures,
@@ -30,55 +30,67 @@ export async function bootstrap() {
   }
 }
 async function lock(tx: Prisma.TransactionClient, matchId: string) {
-  const [match] = await tx.$queryRaw<Match[]>`SELECT * FROM "Match" WHERE id = ${matchId} FOR UPDATE`
+  // Sample database time after acquiring the row lock, even if another writer held it.
+  const [match] = await tx.$queryRaw<(Match & { now: Date })[]>`
+    WITH locked AS MATERIALIZED (SELECT * FROM "Match" WHERE id = ${matchId} FOR UPDATE)
+    SELECT locked.*, clock_timestamp() AS now FROM locked`
   if (!match) throw new HttpError(404, 'Match not found.')
   return { match, state: match.state as unknown as State }
 }
 export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId = 'demo') {
-  const where = { id: matchId }
   const fixture = fixtureFor(matchId)
   if (!fixture) throw new HttpError(404, 'Match not found.')
   const committed = await db.$transaction(async (tx) => {
     const { state: prev, match } = await lock(tx, matchId)
-    const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
+    const { now } = match
     if (!manual && match.seq && now.getTime() - match.lastAt.getTime() < fixture.interval) return null
     const { state, delivery, overTotal, settle } = deliver(prev, forced)
     const { round, innings, over } = delivery
     const seq = match.seq + 1
     const text = env.GEMINI_COMMENTARY === 'cached' ? broadcast.render(delivery) : null
-    const ball = await tx.ball.create({
-      data: {
-        ...delivery,
-        matchId,
-        seq,
-        createdAt: now,
-        commentary: text ?? line(delivery),
-        ai: text !== null,
-      },
-    })
-    const updated = await tx.match.update({
-      where,
-      data: { seq, state, lastAt: now, currentInnings: innings, round },
-    })
-    let standingsChanged = false
-    if (settle) {
-      const results = await Promise.all(
-        buckets.map((bucket) =>
-          tx.prediction.updateMany({
-            where: { matchId, round, innings, over, bucket, points: null, void: false },
-            data: { actual: overTotal, points: points(bucket, overTotal) },
-          }),
-        ),
-      )
-      standingsChanged = results.some(({ count }) => count > 0)
-    }
-    if (state.current.finished) {
-      const voided = await tx.prediction.updateMany({
-        where: { matchId, round, innings, over: { gt: over }, points: null, void: false },
-        data: { void: true },
-      })
-      standingsChanged ||= voided.count > 0
-    }
+    // A single write round trip under the same match lock. Settlement and
+    // voiding touch disjoint overs and become visible with the scorecard.
+    const settlements = settle
+      ? Prisma.sql`
+      , scored AS (
+        UPDATE "Prediction" SET actual = ${overTotal}, points = CASE bucket
+          ${Prisma.join(
+            buckets.map((bucket) => Prisma.sql`WHEN ${bucket} THEN ${points(bucket, overTotal)}::int`),
+            ' ',
+          )}
+        END WHERE "matchId" = ${matchId} AND round = ${round} AND innings = ${innings}
+          AND "over" = ${over} AND points IS NULL AND NOT void RETURNING id
+      )`
+      : Prisma.empty
+    const finished = state.current.finished
+    const voids = finished
+      ? Prisma.sql`
+      , cancelled AS (
+        UPDATE "Prediction" SET void = true WHERE "matchId" = ${matchId}
+          AND round = ${round} AND innings = ${innings} AND "over" > ${over}
+          AND points IS NULL AND NOT void RETURNING id
+      )`
+      : Prisma.empty
+    const [result] = await tx.$queryRaw<(Ball & { changed: boolean })[]>`
+      WITH advanced AS (
+        UPDATE "Match" SET seq = ${seq}, state = ${JSON.stringify(state)}::jsonb,
+          "lastAt" = (${now}::timestamptz AT TIME ZONE 'UTC'), "currentInnings" = ${innings}, round = ${round}
+        WHERE id = ${matchId} RETURNING id, seq, round, "currentInnings", "lastAt"
+      ), saved AS (
+        INSERT INTO "Ball" ("matchId",seq,round,innings,"createdAt","over",ball,batter,bowler,
+          runs,extras,"extraType",legal,"totalRuns",wicket,score,wickets,"legalBalls","runRate",commentary,ai)
+        SELECT id, seq, round, "currentInnings", "lastAt", ${over}, ${delivery.ball}, ${delivery.batter},
+          ${delivery.bowler}, ${delivery.runs}, ${delivery.extras}, ${delivery.extraType}, ${delivery.legal},
+          ${delivery.totalRuns}, ${delivery.wicket}, ${delivery.score}, ${delivery.wickets}, ${delivery.legalBalls},
+          ${delivery.runRate}, ${text ?? line(delivery)}, ${text !== null}
+        FROM advanced RETURNING *
+      ) ${settlements} ${voids}
+      SELECT saved.*, (
+        ${settle ? Prisma.sql`EXISTS(SELECT 1 FROM scored)` : Prisma.sql`false`}
+        OR ${finished ? Prisma.sql`EXISTS(SELECT 1 FROM cancelled)` : Prisma.sql`false`}
+      ) AS changed FROM saved`
+    const { changed: standingsChanged, ...ball } = result
+    const updated = { ...match, seq, state, lastAt: now, currentInnings: innings, round }
     return { ball, updated, delivery, state, standingsChanged, overTotal }
   })
   if (!committed) return
@@ -125,13 +137,16 @@ export function simulate(hub: Hub) {
     const check = async () => {
       let delay = 250
       try {
-        if (await tick(hub, false, undefined, id)) delay = interval
+        const event = await tick(hub, false, undefined, id)
+        // Do not add the commit and broadcast time to every interval.
+        if (event && event.createdAt instanceof Date)
+          delay = Math.max(10, Math.min(interval, event.createdAt.getTime() + interval - Date.now()))
         else {
           const { lastAt } = await db.match.findUniqueOrThrow({
             where: { id },
             select: { lastAt: true },
           })
-          delay = Math.max(250, Math.min(interval, lastAt.getTime() + interval - Date.now()))
+          delay = Math.max(50, Math.min(interval, lastAt.getTime() + interval - Date.now()))
         }
       } catch (error) {
         report(error)
