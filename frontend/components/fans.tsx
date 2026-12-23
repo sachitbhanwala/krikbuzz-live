@@ -341,6 +341,7 @@ export function Chat({ fan, login, online, large = false }: Props & { large?: bo
 }
 type SpeechInput = {
   lang: string
+  interimResults: boolean
   start: () => void
   abort: () => void
   onresult: (e: { results: { transcript: string }[][] }) => void
@@ -359,17 +360,30 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     [listening, listen] = useState(false)
   const [thread, chat] = useState<{ q: string; a: string }[]>([])
   const [error, fail] = useState('')
+  const draft = useRef<HTMLInputElement>(null)
   const speech = useRef<SpeechInput | null>(null)
   const currentBall = useRef(seq)
   currentBall.current = seq
   const log = useRef<HTMLDivElement>(null)
   const w = window as SpeechWindow
   const Recognition = w.SpeechRecognition ?? w.webkitSpeechRecognition
-  useEffect(() => () => speech.current?.abort(), [])
+  useEffect(
+    () => () => {
+      const active = speech.current
+      speech.current = null
+      active?.abort()
+    },
+    [],
+  )
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [thread])
+  useEffect(() => {
+    const input = draft.current
+    if (input && listening) input.scrollLeft = input.scrollWidth
+  }, [question, listening])
   async function ask(q: string) {
+    if (speech.current) return
     const delivery = currentBall.current
     if (!q.trim() || pending || !online || delivery === undefined) return
     work(true)
@@ -392,24 +406,51 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   }
   function record() {
     if (!Recognition) return
-    if (listening) return speech.current?.abort()
-    const engine = new Recognition()
-    engine.lang = 'en-IN'
-    speech.current = engine
-    engine.onresult = (e) => {
-      set(e.results[0][0].transcript)
-      void ask(e.results[0][0].transcript)
+    const previous = speech.current
+    if (previous) {
+      speech.current = null
+      listen(false)
+      previous.abort()
+      return
     }
-    engine.onerror = () => fail('Voice input unavailable. Check microphone access or type a question.')
-    engine.onend = () => listen(false)
+    function unavailable() {
+      speech.current = null
+      listen(false)
+      fail('Voice input unavailable. Check microphone access or type a question.')
+    }
     fail('')
-    listen(true)
-    engine.start()
+    try {
+      const engine = new Recognition()
+      engine.lang = 'en-IN'
+      engine.interimResults = true
+      speech.current = engine
+      engine.onresult = (e) => {
+        if (speech.current !== engine) return
+        // Each event contains the whole session, including revised partial words.
+        const text = Array.from(e.results, (result) => result[0]?.transcript.trim())
+          .filter(Boolean)
+          .join(' ')
+        if (text) set([question.trimEnd(), text].filter(Boolean).join(' ').slice(0, 350))
+      }
+      engine.onerror = () => {
+        if (speech.current === engine) unavailable()
+      }
+      engine.onend = () => {
+        if (speech.current === engine) {
+          speech.current = null
+          listen(false)
+        }
+      }
+      listen(true)
+      engine.start()
+    } catch {
+      unavailable()
+    }
   }
   return (
     <div className="ask">
       <p>Ask about this match. Answers use recorded deliveries and the scorecard.</p>
-      <div className="thread" ref={log} role="log">
+      <div className="thread" ref={log} role="log" aria-label="Match answers">
         {thread.map((v, i) => (
           <div key={i}>
             <p>{v.q}</p>
@@ -420,6 +461,9 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           </div>
         ))}
       </div>
+      <span role="status" className="sr-only">
+        {listening ? 'Listening' : pending ? 'Checking the scorecard' : ''}
+      </span>
       <div className="examples">
         {[
           'Who is the top scorer?',
@@ -428,7 +472,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           'What is the current run rate?',
           'Who is on strike?',
         ].map((q) => (
-          <button key={q} onClick={() => ask(q)} disabled={pending || !online}>
+          <button key={q} onClick={() => ask(q)} disabled={listening || pending || !online}>
             {q}
           </button>
         ))}
@@ -446,6 +490,8 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
         }}
       >
         <input
+          ref={draft}
+          readOnly={listening || pending}
           aria-label="Ask the match"
           value={question}
           onChange={(e) => set(e.target.value)}
@@ -459,14 +505,14 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
             type="button"
             variant="icon"
             aria-pressed={listening}
-            aria-label="Ask by voice"
+            aria-label={listening ? 'Stop listening' : 'Ask by voice'}
             onClick={record}
             disabled={pending || !online}
           >
             <Mic size={18} />
           </Button>
         )}
-        <Button aria-label="Ask" disabled={pending || !online || !question.trim()}>
+        <Button aria-label="Ask" disabled={listening || pending || !online || !question.trim()}>
           <SendHorizontal size={17} />
         </Button>
       </form>
