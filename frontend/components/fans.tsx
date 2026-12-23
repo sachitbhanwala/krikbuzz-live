@@ -352,6 +352,16 @@ type SpeechWindow = Window & {
   SpeechRecognition?: new () => SpeechInput
   webkitSpeechRecognition?: new () => SpeechInput
 }
+// Format locally when recognition ends, without sending a draft to the match API.
+function formatSpokenQuestion(text: string) {
+  const words = text.trim().replace(/[\s?.,!]+$/, '')
+  if (/^who(?: is|['’]s) (?:the strike|the striker|on the strike)$/i.test(words))
+    return 'Who is on strike?'
+  const question =
+    /^(?:who|what|whats|whos|when|where|which|why|how|is|are|was|were|do|does|did|can|could|will|would|has|have|should)\b/i
+  if (!question.test(words) || words.length >= 350) return text
+  return words[0].toUpperCase() + words.slice(1) + '?'
+}
 export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   const client = useQueryClient()
   const { id, base } = useFixture()
@@ -361,7 +371,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   const [thread, chat] = useState<{ q: string; a: string }[]>([])
   const [error, fail] = useState('')
   const draft = useRef<HTMLInputElement>(null)
-  const speech = useRef<SpeechInput | null>(null)
+  const speech = useRef<{ engine: SpeechInput; text: string } | null>(null)
   const currentBall = useRef(seq)
   currentBall.current = seq
   const log = useRef<HTMLDivElement>(null)
@@ -371,7 +381,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     () => () => {
       const active = speech.current
       speech.current = null
-      active?.abort()
+      active?.engine.abort()
     },
     [],
   )
@@ -404,13 +414,18 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
       work(false)
     }
   }
+  function finishSpeech() {
+    const active = speech.current
+    speech.current = null
+    listen(false)
+    if (active?.text) set(formatSpokenQuestion(active.text))
+  }
   function record() {
     if (!Recognition) return
     const previous = speech.current
     if (previous) {
-      speech.current = null
-      listen(false)
-      previous.abort()
+      finishSpeech()
+      previous.engine.abort()
       return
     }
     function unavailable() {
@@ -423,23 +438,24 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
       const engine = new Recognition()
       engine.lang = 'en-IN'
       engine.interimResults = true
-      speech.current = engine
+      const session = { engine, text: '' }
+      speech.current = session
+      const prefix = question.trimEnd().replace(/\?$/, '')
       engine.onresult = (e) => {
-        if (speech.current !== engine) return
+        if (speech.current !== session) return
         // Each event contains the whole session, including revised partial words.
         const text = Array.from(e.results, (result) => result[0]?.transcript.trim())
           .filter(Boolean)
           .join(' ')
-        if (text) set([question.trimEnd(), text].filter(Boolean).join(' ').slice(0, 350))
+        if (!text) return
+        session.text = [prefix, text].filter(Boolean).join(' ').slice(0, 350)
+        set(session.text)
       }
       engine.onerror = () => {
-        if (speech.current === engine) unavailable()
+        if (speech.current === session) unavailable()
       }
       engine.onend = () => {
-        if (speech.current === engine) {
-          speech.current = null
-          listen(false)
-        }
+        if (speech.current === session) finishSpeech()
       }
       listen(true)
       engine.start()
