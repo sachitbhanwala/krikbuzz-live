@@ -75,7 +75,7 @@ export function Hero({
         ? away.name + ' need ' + (target - c.score) + ' runs from ' + left + ' balls'
         : home.name + ' are batting first')
   return (
-    <section className="hero" aria-label="Live scoreboard">
+    <section id="scoreboard" tabIndex={-1} className="hero" aria-label="Live scoreboard">
       <div className="heroTop row justify-between">
         <div className="row">
           <span className={'live ' + (status === 'Live' ? '' : 'paused')}>
@@ -90,7 +90,7 @@ export function Hero({
           <MapPin size={14} />
           {venue}
         </span>
-        <button className="shortVenue" onClick={showMatches}>
+        <button className="shortVenue" aria-haspopup="dialog" onClick={showMatches}>
           All matches <ChevronDown size={13} />
         </button>
       </div>

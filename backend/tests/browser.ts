@@ -101,6 +101,19 @@ try {
   assert.equal(count('me'), 0, 'guests require no authenticated profile request')
   assert.equal(count('chat'), 0, 'mobile chat history waits for the panel')
   assert.equal(count('leaderboard'), 0)
+  // The first link must bypass the header and the entire fixture strip.
+  const focused = async (target: ReturnType<typeof button>) =>
+    assert.ok(await target.evaluate((element) => element === document.activeElement), target.toString())
+  const matchTabs = page.getByRole('tablist', { name: 'Match views' })
+  const view = (name: string) => matchTabs.getByRole('tab', { name, exact: true })
+  await page.keyboard.press('Tab')
+  await focused(page.getByRole('link', { name: 'Skip to scoreboard' }))
+  await page.keyboard.press('Enter')
+  await focused(page.getByRole('region', { name: 'Live scoreboard' }))
+  await page.keyboard.press('Tab')
+  await focused(button('All matches'))
+  await page.keyboard.press('Tab')
+  await focused(view('Overview'))
   await context.grantPermissions(['notifications'], { origin })
   await button('Wicket alerts').click()
   await button('Enable wicket alerts').click()
@@ -315,14 +328,57 @@ try {
       document.activeElement?.textContent === 'Ask',
   )
   await page.locator('nav.bottom').getByText('Home').click()
+  await page.setViewportSize({ width: 320, height: 640 })
+  for (const target of [
+    button('Profile'),
+    button('Wicket alerts'),
+    button('All matches'),
+    view('Stats'),
+    ...(await page.locator('nav.bottom button').all()),
+  ]) {
+    const box = await target.boundingBox()
+    assert.ok(box && box.width >= 44 && box.height >= 44, target.toString() + ' touch target')
+  }
+  await view('Overview').focus()
+  for (const [key, name] of [
+    ['ArrowLeft', 'Stats'],
+    ['ArrowRight', 'Overview'],
+    ['End', 'Stats'],
+    ['Home', 'Overview'],
+    ['ArrowRight', 'Scorecard'],
+    ['ArrowRight', 'Commentary'],
+  ]) {
+    await page.keyboard.press(key)
+    await focused(view(name))
+    assert.equal(await matchTabs.getByRole('tab', { selected: true }).count(), 1)
+    assert.equal(await matchTabs.locator('[tabindex="0"]').count(), 1)
+    assert.equal(await view(name).getAttribute('aria-selected'), 'true')
+    const panel = page.getByRole('tabpanel', { name, exact: true })
+    await panel.waitFor()
+    assert.equal(await view(name).getAttribute('aria-controls'), await panel.getAttribute('id'))
+    assert.equal(await page.getByRole('tabpanel').count(), 1)
+  }
+  await page.keyboard.press('Tab')
+  await focused(page.getByRole('tabpanel', { name: 'Commentary' }))
+  await page.keyboard.press('Tab')
+  await focused(button('Pause'))
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await focused(view('Commentary'))
+  await page.keyboard.press('Home')
+  await button('View all commentary').focus()
+  await page.keyboard.press('Enter')
+  await focused(view('Commentary'))
+  console.log('Passed keyboard skip, match tabs, commentary focus and 320px touch target checks.')
   for (const t of ['Scorecard', 'Commentary', 'Stats', 'Overview']) {
-    await button(t).click()
+    await view(t).click()
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
       t + ' overflow',
     )
   }
+  await page.setViewportSize({ width: 390, height: 844 })
   await button('Profile').click()
   await button('Sign out').click()
   await button('Sign in').click()

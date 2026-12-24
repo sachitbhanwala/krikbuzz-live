@@ -32,6 +32,17 @@ select {
 button:disabled {
   cursor: default;
 }
+.skipScore:focus {
+  position: fixed;
+  z-index: 10;
+  top: 10px;
+  left: 10px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--mint);
+  color: var(--bg);
+  font-weight: 650;
+}
 :focus-visible {
   outline: 3px solid #8ed5ff;
   outline-offset: 3px;
@@ -92,11 +103,11 @@ h2,
   margin-left: 4px;
 }
 .desktop,
-.subnav nav {
+.subnav .matchTabs {
   gap: 32px;
   height: 100%;
 }
-nav button {
+:is(nav, .matchTabs) button {
   font-weight: 550;
   color: #a7b5c8;
   font-size: 14px;
@@ -107,17 +118,19 @@ nav button {
   height: 100%;
   white-space: nowrap;
 }
+.matchTabs button[aria-selected='true'],
 nav button[aria-current],
 .accent,
 .link,
 .chat .panelTitle small {
   color: var(--mint);
 }
-nav button:hover,
+:is(nav, .matchTabs) button:hover,
 .link:hover,
 button.muted:hover {
   color: white;
 }
+.matchTabs button[aria-selected='true']:after,
 nav button[aria-current]:after {
   position: absolute;
   content: '';
@@ -399,7 +412,7 @@ main {
   margin-bottom: 22px;
   border-bottom: 1px solid var(--line);
 }
-.subnav nav {
+.subnav .matchTabs {
   gap: 31px;
 }
 .subnav button {
@@ -1064,7 +1077,7 @@ footer button {
     width: 94%;
   }
   .desktop,
-  .subnav nav {
+  .subnav .matchTabs {
     gap: 20px;
   }
   .desktop button {
@@ -1165,11 +1178,17 @@ footer button {
       center,
       center top;
   }
-  .subnav nav {
+  .subnav .matchTabs {
     gap: 23px;
   }
   .subnav button {
     font-size: 13px;
+  }
+  html {
+    scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  .bottom button:focus-visible {
+    outline-offset: -4px;
   }
   .bottom {
     position: fixed;
@@ -1208,7 +1227,7 @@ footer button {
   .btn.askBtn {
     display: none;
   }
-  .subnav nav {
+  .subnav .matchTabs {
     width: 100%;
     justify-content: space-around;
     gap: 0;
@@ -1242,15 +1261,15 @@ footer button {
   }
   .btn.iconBtn,
   .actions .avatar {
-    width: 35px;
-    height: 35px;
-    min-height: 35px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
   .actions {
     gap: 9px;
   }
   .btn.sign {
-    min-height: 35px;
+    min-height: 44px;
     padding-inline: 13px;
     font-size: 12px;
     gap: 6px;
@@ -1293,7 +1312,8 @@ footer button {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    min-height: 30px;
+    min-height: 44px;
+    margin-block: -7px;
     color: #c0d1df;
   }
   .teamLine {
@@ -1390,14 +1410,16 @@ footer button {
     height: 51px;
     margin-bottom: 13px;
   }
-  .subnav nav {
+  .subnav .matchTabs {
     justify-content: space-between;
     padding-inline: 3px;
   }
-  .subnav nav button {
+  .subnav .matchTabs button {
+    min-width: 44px;
+    justify-content: center;
     font-size: 12px;
   }
-  .subnav nav svg {
+  .subnav .matchTabs svg {
     display: none;
   }
   .card {
@@ -1526,7 +1548,7 @@ footer button {
   .metrics b {
     font-size: 11px;
   }
-  .subnav nav button {
+  .subnav .matchTabs button {
     font-size: 11px;
   }
   .teamLine {

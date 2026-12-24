@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type KeyboardEvent } from 'react'
 import { QueryClientProvider, QueryClient } from '@tanstack/react-query'
 import {
   Bell,
@@ -135,6 +135,32 @@ function CentrePage({ select }: { select: Choose }) {
       return () => clearTimeout(timer)
     }
   }, [notice])
+  function activateTab(next: Tab) {
+    setTab(next)
+    document.getElementById('view-' + next)?.focus()
+  }
+  function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    let next: number
+    switch (event.key) {
+      case 'ArrowRight':
+        next = (index + 1) % tabs.length
+        break
+      case 'ArrowLeft':
+        next = (index + tabs.length - 1) % tabs.length
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = tabs.length - 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    activateTab(tabs[next])
+  }
   function go(p: Page) {
     if (p === 'Live matches') return open(p)
     setPage(p)
@@ -167,9 +193,18 @@ function CentrePage({ select }: { select: Choose }) {
   )
   return (
     <>
-      <a href="#main" className="sr-only focus:not-sr-only">
-        Skip to scoreboard
-      </a>
+      {centre && (
+        <a
+          href="#scoreboard"
+          className="sr-only focus:not-sr-only skipScore"
+          onClick={(event) => {
+            event.preventDefault()
+            document.getElementById('scoreboard')?.focus()
+          }}
+        >
+          Skip to scoreboard
+        </a>
+      )}
       <header className="top">
         <div className="shell row justify-between">
           <button aria-label="Krikbuzz Live home" onClick={() => go('Home')}>
@@ -222,13 +257,18 @@ function CentrePage({ select }: { select: Choose }) {
             <Hero centre={centre} status={status} showMatches={() => open('Live matches')} />
             <div className="subnav row justify-between">
               {page === 'Home' ? (
-                <nav className="row" aria-label="Match views">
+                <div role="tablist" className="row matchTabs" aria-label="Match views">
                   {tabs.map((t, i) => {
                     const Icon = [LayoutDashboard, ClipboardList, List, ChartNoAxesColumn][i]
                     return (
                       <button
                         key={t}
-                        aria-current={tab === t ? 'page' : undefined}
+                        id={'view-' + t}
+                        role="tab"
+                        aria-controls={'panel-' + t}
+                        aria-selected={tab === t}
+                        tabIndex={tab === t ? 0 : -1}
+                        onKeyDown={(event) => navigateTabs(event, i)}
                         onClick={() => setTab(t)}
                       >
                         <Icon size={17} />
@@ -236,7 +276,7 @@ function CentrePage({ select }: { select: Choose }) {
                       </button>
                     )
                   })}
-                </nav>
+                </div>
               ) : (
                 <button className="link" onClick={() => go('Home')}>
                   ← Match overview
@@ -248,57 +288,69 @@ function CentrePage({ select }: { select: Choose }) {
               </Button>
             </div>
             <div className="columns">
-              <div className="stack">
-                {page === 'Home' && (
-                  <>
-                    {tab === 'Overview' && <ScoreTable card={s.current} />}
-                    {tab === 'Scorecard' && (
+              {page === 'Home' ? (
+                tabs.map((view) => (
+                  <div
+                    key={view}
+                    id={'panel-' + view}
+                    role="tabpanel"
+                    aria-labelledby={'view-' + view}
+                    hidden={tab !== view}
+                    tabIndex={0}
+                    className={tab === view ? 'stack' : undefined}
+                  >
+                    {tab === view && (
                       <>
-                        {[s.first, s.current].map((c) =>
-                          c ? (
-                            <div key={c.team}>
-                              <h2 className="inning">
-                                {c.team}{' '}
-                                <small>
-                                  {c.score}/{c.wickets}
-                                </small>
-                              </h2>
-                              <ScoreTable card={c} full />
-                            </div>
-                          ) : null,
+                        {tab === 'Overview' && <ScoreTable card={s.current} />}
+                        {tab === 'Scorecard' && (
+                          <>
+                            {[s.first, s.current].map((c) =>
+                              c ? (
+                                <div key={c.team}>
+                                  <h2 className="inning">
+                                    {c.team}{' '}
+                                    <small>
+                                      {c.score}/{c.wickets}
+                                    </small>
+                                  </h2>
+                                  <ScoreTable card={c} full />
+                                </div>
+                              ) : null,
+                            )}
+                            {recap}
+                          </>
                         )}
-                        {recap}
+                        {tab === 'Stats' && (
+                          <>
+                            <Stats centre={centre} />
+                            {recap}
+                          </>
+                        )}
+                        {tab === 'Overview' && <div className="narrowOnly">{predict}</div>}
+                        {(tab === 'Commentary' || tab === 'Overview') && (
+                          <Commentary
+                            key={tab + String(s.round)}
+                            balls={centre.balls}
+                            all={tab === 'Commentary'}
+                            onAll={() => activateTab('Commentary')}
+                          />
+                        )}
                       </>
                     )}
-                    {tab === 'Stats' && (
-                      <>
-                        <Stats centre={centre} />
-                        {recap}
-                      </>
-                    )}
-                    {tab === 'Overview' && <div className="narrowOnly">{predict}</div>}
-                    {(tab === 'Commentary' || tab === 'Overview') && (
-                      <Commentary
-                        key={tab + String(s.round)}
-                        balls={centre.balls}
-                        all={tab === 'Commentary'}
-                        onAll={() => {
-                          setTab('Commentary')
-                          window.scrollTo({ top: 0 })
-                        }}
-                      />
-                    )}
-                  </>
-                )}
-                {page === 'Predictions' && (
-                  <>
-                    {predict}
-                    <HistoryList {...props} />
-                  </>
-                )}
-                {page === 'Leaderboard' && <Ranks fan={fan} />}
-                {page === 'Community' && <Chat {...props} large />}
-              </div>
+                  </div>
+                ))
+              ) : (
+                <div className="stack">
+                  {page === 'Predictions' && (
+                    <>
+                      {predict}
+                      <HistoryList {...props} />
+                    </>
+                  )}
+                  {page === 'Leaderboard' && <Ranks fan={fan} />}
+                  {page === 'Community' && <Chat {...props} large />}
+                </div>
+              )}
               <aside className="stack">
                 {page === 'Predictions' ? (
                   <Ranks fan={fan} />
