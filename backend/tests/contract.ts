@@ -171,11 +171,15 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       ),
     )
     assert.deepEqual(results.sort(), [201, 409])
+    let followed = false
+    client.ws.once('pong', () => {
+      followed = true
+    })
     await tick(a.hub, true, 'Wd')
     await request(api + '/predictions', input, adminToken, 409)
     await request(api + '/predictions', { ...input, over: 2 }, adminToken, 201)
     for (let i = 0; i < 6; i++) await tick(a.hub, true, 0)
-    await until(() => client.seqs().length === 7)
+    await until(() => client.seqs().length === 7 && followed)
     const first = client.events.find((e) => e.type === 'ball')
     assert.equal(first.extraType, 'Wd')
     assert.ok(Number.isInteger(first.fanoutAt))

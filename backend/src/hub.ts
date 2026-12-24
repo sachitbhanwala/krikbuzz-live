@@ -126,6 +126,8 @@ export class Hub {
   private raw = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   private heartbeat: NodeJS.Timeout
   private repair: NodeJS.Timeout
+  private followup?: NodeJS.Timeout
+  private sent = new Set<WebSocket>()
   constructor(server: HTTP) {
     const upgrades = new WindowLimit(180)
     const allowed = (req: import('node:http').IncomingMessage) =>
@@ -202,7 +204,9 @@ export class Hub {
             since,
             (event) => {
               if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
-              if (ws.readyState === WebSocket.OPEN) ws.send(frame(event))
+              if (ws.readyState !== WebSocket.OPEN) return
+              ws.send(frame(event))
+              if (event.type === 'ball' && event.via) this.afterLiveBall(ws)
             },
             () => ws.terminate(),
             () => ws.bufferedAmount,
@@ -221,6 +225,19 @@ export class Hub {
     }, 25000)
     // A lost publication (Redis outage or a crashed writer) is recoverable from Postgres.
     this.repair = setInterval(() => this.checkHead().catch(report), 450)
+  }
+  // On a quiet stream a dropped ball frame can be the last TCP segment
+  // for over two seconds. A later packet lets the receiver signal a gap.
+  // An unsolicited Pong needs no client reply and never enters JSON replay.
+  private afterLiveBall(ws: WebSocket) {
+    this.sent.add(ws)
+    if (this.followup) return
+    this.followup = setTimeout(() => {
+      this.followup = undefined
+      for (const socket of this.sent)
+        if (socket.readyState === WebSocket.OPEN && !socket.bufferedAmount) socket.pong()
+      this.sent.clear()
+    }, 100)
   }
   async connect() {
     for (const row of await db.match.findMany({ where: { id: { in: fixtures.map((f) => f.id) } } })) {
@@ -384,6 +401,8 @@ export class Hub {
     this.pub?.publish(channel, JSON.stringify({ event, source: this.source })).catch(report)
   }
   async close() {
+    clearTimeout(this.followup)
+    this.sent.clear()
     clearInterval(this.heartbeat)
     clearInterval(this.repair)
     this.pub?.disconnect()
