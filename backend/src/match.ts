@@ -1,3 +1,4 @@
+import type { Language } from './questions.js'
 import { WindowLimit } from './limits.js'
 import { notifyWicket } from './push.js'
 import { Prisma, type Match, type Ball } from '@prisma/client'
@@ -243,7 +244,7 @@ export async function post(hub: Hub, matchId: string, userId: string, text: stri
   hub.publish({ type: 'chat', matchId, message })
   return message
 }
-export async function ask(matchId: string, question: string) {
+export async function ask(matchId: string, question: string, language?: Language) {
   const where = { id: matchId }
   const match = await db.match.findUniqueOrThrow({ where })
   const state = match.state as unknown as State
@@ -262,6 +263,10 @@ export async function ask(matchId: string, question: string) {
       })
     : null
   return {
-    answer: await answer(question, facts(state, last ?? undefined, previous?._sum.totalRuns ?? null)),
+    answer: await answer(
+      question,
+      facts(state, last ?? undefined, previous?._sum.totalRuns ?? null),
+      language,
+    ),
   }
 }

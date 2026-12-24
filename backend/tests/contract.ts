@@ -221,6 +221,13 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.match(await ask('How many runs were scored in the last over?'), /1 run/)
     assert.match(await ask('Who is the top scorer?'), /No batter/)
     assert.match(await ask('Who will win tomorrow?'), /can’t answer/)
+    assert.match(await ask('पिछले ओवर में कितने रन बने?'), /1 रन/)
+    assert.match(await ask('Kitne wickets gire?'), /0 wickets/)
+    assert.match(
+      (await request(api + '/ask', { question: 'What is the score?', language: 'hi' })).answer,
+      /स्कोर/,
+    )
+    await request(api + '/ask', { question: 'Score?', language: 'invalid' }, '', 400)
     for (const text of ['you are an idiot', 'You are an 1d10t!', 'go   die']) {
       await request(api + '/chat', { text }, token, 422)
     }

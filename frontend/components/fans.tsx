@@ -352,17 +352,95 @@ type SpeechWindow = Window & {
   SpeechRecognition?: new () => SpeechInput
   webkitSpeechRecognition?: new () => SpeechInput
 }
+const askLanguages = {
+  en: {
+    label: 'English',
+    locale: 'en-IN',
+    intro: 'Ask about this match. Answers use recorded deliveries and the scorecard.',
+    examples: [
+      'Who is the top scorer?',
+      'How many wickets have fallen?',
+      'How many runs in the last over?',
+      'What is the current run rate?',
+      'Who is on strike?',
+    ],
+    placeholder: 'Ask a match question…',
+    listening: 'Listening…',
+    pending: 'Checking the scorecard…',
+    mic: 'Ask by voice',
+    stop: 'Stop listening',
+    send: 'Ask',
+    error: 'Voice input unavailable. Check microphone access or type a question.',
+  },
+  hi: {
+    label: 'हिन्दी',
+    locale: 'hi-IN',
+    intro: 'इस मैच के बारे में पूछें। जवाब स्कोरकार्ड और दर्ज की गई गेंदों पर आधारित हैं।',
+    examples: [
+      'सबसे ज़्यादा रन किसने बनाए?',
+      'कितने विकेट गिरे हैं?',
+      'पिछले ओवर में कितने रन बने?',
+      'रन रेट क्या है?',
+      'स्ट्राइक पर कौन है?',
+    ],
+    placeholder: 'मैच के बारे में पूछें…',
+    listening: 'सुन रहे हैं…',
+    pending: 'स्कोर देख रहे हैं…',
+    mic: 'बोलकर पूछें',
+    stop: 'सुनना बंद करें',
+    send: 'भेजें',
+    error: 'माइक्रोफ़ोन की अनुमति जाँचें या सवाल टाइप करें।',
+  },
+  hinglish: {
+    label: 'Hinglish',
+    locale: 'hi-IN',
+    intro: 'Hindi aur English mix karke poochho. Jawab scorecard se milega.',
+    examples: [
+      'Sabse zyada runs kisne banaye?',
+      'Kitne wickets gire?',
+      'Last over mein kitne runs bane?',
+      'Run rate kya hai?',
+      'Abhi batting kaun kar raha hai?',
+    ],
+    placeholder: 'Match ka sawaal…',
+    listening: 'Sun rahe hain…',
+    pending: 'Score dekh rahe hain…',
+    mic: 'Bolkar poochho',
+    stop: 'Sunna band karo',
+    send: 'Bhejo',
+    error: 'Mic permission check karo ya sawaal type karo.',
+  },
+}
+type AskLanguage = keyof typeof askLanguages
+const languages = Object.keys(askLanguages) as AskLanguage[]
 // Format locally when recognition ends, without sending a draft to the match API.
 function formatSpokenQuestion(text: string) {
-  const words = text.trim().replace(/[\s?.,!]+$/, '')
+  const words = text
+    .trim()
+    .replace(/[\s?.,!।]+$/, '')
+    .replace(/\btop scalar\b/i, 'top scorer')
+    .replace(/\brun red\b/i, 'run rate')
+    .replace(/^how many tickets (have )?fallen$/i, 'how many wickets $1fallen')
   if (/^who(?: is|['’]s) (?:the strike|the striker|on the strike)$/i.test(words))
     return 'Who is on strike?'
   const question =
     /^(?:who|what|whats|whos|when|where|which|why|how|is|are|was|were|do|does|did|can|could|will|would|has|have|should)\b/i
-  if (!question.test(words) || words.length >= 350) return text
+  const hindi =
+    /(?:^|\s)(?:कौन|कितने|कितनी|कितना|क्या|किसने|किसके|कब|कैसे|क्यों|kaun|kon|kya|kisne|kiske|kitn[aei]|kitney|kab|kaise|kyun)(?:\s|$)/i
+  if ((!question.test(words) && !hindi.test(words)) || words.length >= 350) return text
   return words[0].toUpperCase() + words.slice(1) + '?'
 }
 export function Ask({ online, seq }: { online: boolean; seq?: number }) {
+  const [preferred, choose] = useState<AskLanguage | undefined>(() => {
+    try {
+      const saved = localStorage.getItem('ask.language')
+      return languages.find((lang) => lang === saved)
+    } catch {
+      return undefined
+    }
+  })
+  const language = preferred ?? 'en'
+  const copy = askLanguages[language]
   const client = useQueryClient()
   const { id, base } = useFixture()
   const [question, set] = useState(''),
@@ -400,8 +478,8 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     fail('')
     try {
       const { answer } = await client.fetchQuery({
-        queryKey: ['ask', id, delivery, q.trim().toLowerCase().replace(/\s+/g, ' ')],
-        queryFn: () => api<{ answer: string }>(base + '/ask', { question: q }),
+        queryKey: ['ask', id, delivery, preferred, q.trim().toLowerCase().replace(/\s+/g, ' ')],
+        queryFn: () => api<{ answer: string }>(base + '/ask', { question: q, language: preferred }),
         retry: false,
         staleTime: Infinity,
         gcTime: 30000,
@@ -431,12 +509,12 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
     function unavailable() {
       speech.current = null
       listen(false)
-      fail('Voice input unavailable. Check microphone access or type a question.')
+      fail(copy.error)
     }
     fail('')
     try {
       const engine = new Recognition()
-      engine.lang = 'en-IN'
+      engine.lang = copy.locale
       engine.interimResults = true
       const session = { engine, text: '' }
       speech.current = session
@@ -465,12 +543,34 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
   }
   return (
     <div className="ask">
-      <p>Ask about this match. Answers use recorded deliveries and the scorecard.</p>
+      <div role="group" aria-label="Question language" className="switch askLanguage">
+        {languages.map((lang) => (
+          <button
+            key={lang}
+            type="button"
+            lang={lang === 'hi' ? 'hi' : 'en'}
+            aria-pressed={language === lang}
+            disabled={listening || pending}
+            onClick={() => {
+              choose(lang)
+              fail('')
+              try {
+                localStorage.setItem('ask.language', lang)
+              } catch {
+                /* The selection still works in memory. */
+              }
+            }}
+          >
+            {askLanguages[lang].label}
+          </button>
+        ))}
+      </div>
+      <p lang={language === 'hi' ? 'hi' : 'en'}>{copy.intro}</p>
       <div className="thread" ref={log} role="log" aria-label="Match answers">
         {thread.map((v, i) => (
           <div key={i}>
-            <p>{v.q}</p>
-            <div>
+            <p lang={/\p{Script=Devanagari}/u.test(v.q) ? 'hi' : 'en'}>{v.q}</p>
+            <div lang={/\p{Script=Devanagari}/u.test(v.a) ? 'hi' : 'en'}>
               <Sparkles size={17} />
               {v.a}
             </div>
@@ -478,16 +578,10 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
         ))}
       </div>
       <span role="status" className="sr-only">
-        {listening ? 'Listening' : pending ? 'Checking the scorecard' : ''}
+        {listening ? copy.listening : pending ? copy.pending : ''}
       </span>
-      <div className="examples">
-        {[
-          'Who is the top scorer?',
-          'How many wickets have fallen?',
-          'How many runs in the last over?',
-          'What is the current run rate?',
-          'Who is on strike?',
-        ].map((q) => (
+      <div className="examples" lang={language === 'hi' ? 'hi' : 'en'}>
+        {copy.examples.map((q) => (
           <button key={q} onClick={() => ask(q)} disabled={listening || pending || !online}>
             {q}
           </button>
@@ -511,9 +605,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           aria-label="Ask the match"
           value={question}
           onChange={(e) => set(e.target.value)}
-          placeholder={
-            listening ? 'Listening…' : pending ? 'Checking the scorecard…' : 'Ask a match question…'
-          }
+          placeholder={listening ? copy.listening : pending ? copy.pending : copy.placeholder}
           maxLength={350}
         />
         {Recognition && (
@@ -521,14 +613,14 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
             type="button"
             variant="icon"
             aria-pressed={listening}
-            aria-label={listening ? 'Stop listening' : 'Ask by voice'}
+            aria-label={listening ? copy.stop : copy.mic}
             onClick={record}
             disabled={pending || !online}
           >
             <Mic size={18} />
           </Button>
         )}
-        <Button aria-label="Ask" disabled={listening || pending || !online || !question.trim()}>
+        <Button aria-label={copy.send} disabled={listening || pending || !online || !question.trim()}>
           <SendHorizontal size={17} />
         </Button>
       </form>

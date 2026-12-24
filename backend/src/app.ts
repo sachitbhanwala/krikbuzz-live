@@ -178,8 +178,13 @@ export async function createApp(automatic = true) {
     res.status(201).json(await match.post(hub, res.locals.matchId, user.id, text))
   })
   router.post('/ask', ipLimit(40), async (req, res) => {
-    const { question } = z.object({ question: z.string().trim().min(1).max(350) }).parse(req.body)
-    res.json(await match.ask(res.locals.matchId, question))
+    const { question, language } = z
+      .object({
+        question: z.string().trim().min(1).max(350),
+        language: z.enum(['en', 'hi', 'hinglish']).optional(),
+      })
+      .parse(req.body)
+    res.json(await match.ask(res.locals.matchId, question, language))
   })
   app.use('/api', () => {
     throw new HttpError(404, 'Match or endpoint not found.')

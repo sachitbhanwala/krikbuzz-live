@@ -62,7 +62,7 @@ This provides ordered, de-duplicated processing by sequence. It does not promise
 
 ## How AI stays grounded
 
-For “Who is the top scorer?” the server reads the committed batting figures for this round, sorts actual bat runs and includes any ties. It computes last-over totals from deliveries up to the snapshot sequence. A bounded intent matcher rejects unsupported requests, including attempts to supply a different score. Gemini can select an exact answer from verified choices. If the response adds a number, changes a name or fails parsing, the application returns the verified answer. It never executes generated SQL.
+For “Who is the top scorer?” the server reads the committed batting figures for this round, sorts actual bat runs and includes any ties. It computes last-over totals from deliveries up to the snapshot sequence. The matcher normalizes English, Hindi and Hinglish, repairs common speech errors and allows one unambiguous spelling edit in cricket terms. Player names require a unique match. Ambiguous questions prompt clarification. For unfamiliar cricket wording, Gemini can select only from relevant statistic labels. The server rejects unexpected fields or labels and renders the selected fact in the requested language. No generated numbers or prose reach the answer. It never executes generated SQL.
 
 In delivery mode, the request contains the ball and phrases specific to its outcome. The server accepts a complete line only if it matches an exact combination of these phrases and, optionally, the recorded score. It saves the replacement by ball ID and publishes it with the original sequence. The browser recovers missed patches on reconnect. The shared request budget bounds this mode.
 

@@ -27,6 +27,10 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 
 User objects contain id, name, email and role. Email addresses are trimmed and lowercased. Passwords are bcrypt-hashed. Each login creates a seven-day session. Logout invalidates the token for that session everywhere, including any bearer copy. Other sessions remain valid. When both credentials are present the bearer takes precedence. Cookie-authenticated writes require the configured browser Origin. The browser never stores a bearer token in local storage.
 
+### Ask the match
+
+Send a question in English, Hindi or Hinglish. An optional `language` field selects the reply language (`en`, `hi` or `hinglish`). Omit it to infer a language from the input. For example, `{"question":"स्ट्राइक पर कौन है?","language":"hinglish"}` requests a Roman-script Hinglish answer. Clarifications and refusals use the same `answer` field.
+
 ### Picks
 
 Read `next` from the match snapshot. Send the supplied innings and over (both start at 1), plus one of `0-5`, `6-10` or `11+`. The optional round prevents a stale pick from crossing a match reset.

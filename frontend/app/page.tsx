@@ -390,7 +390,7 @@ function CentrePage({ select }: { select: Choose }) {
           )}
         </Modal>
       )}
-      {notice && (
+      {notice && overlay !== 'Ask the match' && (
         <div className="toast" role="status">
           {notice}
         </div>

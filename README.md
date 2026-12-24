@@ -73,7 +73,7 @@ The server binds to 127.0.0.1 on port 4080 by default. `npm run dev` watches bac
 | Match questions | Includes leading scorer, named batter runs, current batter, bowling leader, run rate, wickets, extras, target, previous ball and last completed over. Unknown topics are declined. |
 | AI commentary | All four fixtures use shared, validated Gemini phrase combinations. The server fills in each delivery locally and produces three highlights per innings. A factual fallback keeps the feed moving. |
 | Offline PWA | After an online visit and service worker activation, the app shell and last public scorecard survive an offline reload. Private API responses and writes stay out of the offline cache. |
-| Voice and wickets | Browser speech recognition where supported. Wicket alerts while connected use notification permission. Background delivery additionally requires VAPID, a supported push service and a signed-in fan at subscription time. |
+| Voice and wickets | Select English, हिन्दी or Hinglish in Ask. Speech recognition uses en-IN for English and hi-IN for Hindi and Hinglish where supported. Browsers may transcribe Hinglish in Devanagari. Review and edit before sending. Wicket alerts while connected use notification permission. Background delivery additionally requires VAPID, a supported push service and a signed-in fan at subscription time. |
 
 ## AI configuration and usage log
 
@@ -84,7 +84,7 @@ Set `GEMINI_API_KEY` on the server to enable live AI. The default model is `gemi
 | Commentary refresh | Approved openings, endings for all 11 delivery outcomes and recap categories | Gemini selects three distinct phrase pairs per outcome and two highlight choices for each innings type. Only validated indices are saved. |
 | Delivery in cached mode | No request | The server uses a Gemini phrase pair for this outcome and inserts the actual bowler and batter. Without a valid set it uses a local line. |
 | Delivery in individual mode | The recorded delivery and allowed parts of a call, after the score goes out | Accept only a complete line with the correct players, outcome and optional exact score. On rejection or timeout, use the cached or local call. |
-| Supported question | The question and valid phrasings of the requested statistic | Exact choice only. A missing fact or unsupported intent gets a refusal without a provider call. |
+| Match question | Familiar questions use local rules. Unfamiliar cricket questions may send the question and relevant statistic labels to Gemini. | The model can choose an allowed label or request clarification. The server supplies all names and numbers from match records. Unsupported questions receive a refusal. |
 | Chat | Only the proposed message text after local screening | The provider can veto a message. Timeouts or invalid JSON leave the local abuse filter in effect. This fallback can miss contextual abuse. |
 | Innings end | No request | The final score plus two computed facts selected by the saved recap preferences, with a local fallback. |
 

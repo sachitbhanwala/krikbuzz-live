@@ -838,10 +838,21 @@ h2 svg,
   background: #203043;
   color: var(--mint);
 }
+.askLanguage {
+  margin-top: 14px;
+  gap: 3px;
+}
+.askLanguage button {
+  padding: 10px 4px;
+}
+.ask [lang='hi'] button {
+  font-size: 14px;
+}
 .ask .composer {
   padding: 15px 0 0;
 }
 .thread {
+  overflow-wrap: anywhere;
   max-height: 30dvh;
   overflow: auto;
 }

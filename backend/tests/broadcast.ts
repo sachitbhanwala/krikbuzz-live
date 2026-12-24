@@ -60,6 +60,7 @@ test('a provider cooldown keeps questions, chat and commentary local until it ex
       : Response.json({ candidates: [{ content: { parts: [{ text: '{"abusive":true}' }] } }] }),
   )
   const before = Date.now()
+  assert.match(await answer('Who leads the batting charts?', recorded), /can’t answer/)
   assert.equal(
     await answer('Who is the top scorer?', recorded),
     'Rohit Sharma has the top score of 4 runs.',

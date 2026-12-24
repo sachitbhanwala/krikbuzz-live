@@ -76,6 +76,11 @@ try {
       value: class {
         start() {
           if (++attempts === 1) throw new Error('Microphone denied')
+          window.speechLocale = this.lang
+          window.dictate = text => {
+            this.onresult({results: [[{transcript:text}]]})
+            this.onend()
+          }
           if (this.interimResults) this.onresult({results: [[{transcript:'who is the strike'}]]})
           window.finishSpeech = (text) => {
             this.onresult({results: [[{transcript:'What is'}], [{transcript:text}]]})
@@ -308,6 +313,25 @@ try {
   await dialog.getByRole('button', { name: 'Ask', exact: true }).click()
   await page.getByRole('log', { name: 'Match answers' }).getByText('What is the score?').waitFor()
   assert.equal(posts.get('ask'), 3)
+  await button('हिन्दी').click()
+  await button('बोलकर पूछें').click()
+  assert.equal(await page.evaluate('window.speechLocale'), 'hi-IN')
+  await page.evaluate('window.dictate("अभी रन रेट क्या है।")')
+  await button('बोलकर पूछें').waitFor()
+  assert.equal(await draft.inputValue(), 'अभी रन रेट क्या है?')
+  assert.equal(posts.get('ask'), 3)
+  await button('भेजें').click()
+  await dialog.getByText(/रन प्रति ओवर/).waitFor()
+  await snap('ask-hi')
+  await button('Hinglish').click()
+  await button('Bolkar poochho').click()
+  await page.evaluate('window.dictate("अभी रन रेट क्या है")')
+  await button('Bolkar poochho').waitFor()
+  assert.equal(posts.get('ask'), 4)
+  await button('Bhejo').click()
+  await dialog.getByText(/Current run rate .* run per over hai/).waitFor()
+  assert.equal(posts.get('ask'), 5, 'cache separates the same text in different reply languages')
+  await button('English').click()
   await page.keyboard.press('Escape')
   await page.waitForFunction(
     () =>
