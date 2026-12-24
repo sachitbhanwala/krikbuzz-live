@@ -3,39 +3,10 @@ import { z } from 'zod'
 import type { Card, Delivery } from './cricket.js'
 import { broadcastTimeout, day, enabled, quota, requestModel } from './provider.js'
 import { report } from './config.js'
+import { compose, endings, openings, outcome } from './commentary.js'
 
-// Each outcome has its own vocabulary. The model can pair openings with
-// compatible endings, but never supplies a name, score or raw display text.
-const endings = {
-  '0': ['No run.', 'Dot ball. Nothing added.', 'Keeps the score unchanged.'],
-  '1': ['A single to rotate the strike.', 'They take one.', 'One run off the bat.'],
-  '2': ['They come back for two.', 'Two runs off the bat.', 'A couple added to the total.'],
-  '3': ['Back for a third run.', 'They run three.', 'Three runs off the bat.'],
-  '4': ['Four! Away to the boundary.', 'That finds the rope for four!', 'Four runs off the bat.'],
-  '6': ['Six! Over the rope.', 'That clears the boundary for six!', 'Six runs off the bat.'],
-  W: [
-    'Bowled! The stumps are down.',
-    'Wicket! Clean bowled.',
-    'Through the defence and into the stumps!',
-  ],
-  Wd: [
-    'Wide. One extra and another delivery to come.',
-    'Wide ball, one added to the total.',
-    'Called wide. One extra.',
-  ],
-  Nb: ['No-ball. One extra.', 'No-ball, one added to the score.', 'A no-ball brings a free hit.'],
-  B: ['They take a bye.', 'One bye, the batters cross.', 'A single bye added to the total.'],
-  Lb: ['A leg bye adds one.', 'They cross for a leg bye.', 'One leg bye to the total.'],
-}
-const openings = ['{bowler} to {batter} — ', '{batter} faces {bowler}. ', '{bowler} bowls to {batter}. ']
 const outcomes = Object.keys(endings)
-function outcome(b: Delivery) {
-  return (b.wicket ? 'W' : (b.extraType ?? String(b.runs))) as keyof typeof endings
-}
-export function line(b: Delivery) {
-  const phrases = endings[outcome(b)]
-  return b.bowler + ' to ' + b.batter + ' — ' + phrases[(b.over + b.ball) % phrases.length]
-}
+export const line = (b: Delivery) => compose(b)
 // Let the model compose the call from facts in this delivery. Never render
 // arbitrary model text or a statistic that did not come from the scorer.
 let nextAttempt = 0
@@ -131,21 +102,19 @@ export class Broadcast {
       return
     }
     const result = schema.safeParse(await requestModel(task, vocabulary, broadcastTimeout, true))
-    if (!result.success) return
+    if (!result.success) {
+      console.warn('Gemini commentary refresh did not produce a valid set of choices')
+      return
+    }
     await quota.save(result.data)
     this.book = result.data
+    console.info('Gemini commentary choices refreshed')
     this.nextCheck = Date.now() + day
   }
 
   render(b: Delivery): string | null {
     if (!this.book) return null
-    const key = outcome(b)
-    const variants = this.book.calls[key]
-    const id = variants[(b.round + b.innings + b.over + b.ball) % variants.length]
-    const opening = openings[Math.floor(id / 3)]
-      .replace('{bowler}', b.bowler)
-      .replace('{batter}', b.batter)
-    return opening + endings[key][id % 3]
+    return compose(b, this.book.calls[outcome(b)])
   }
 
   recap(c: Card, options: string[]) {

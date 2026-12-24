@@ -192,7 +192,8 @@ export function useMatch() {
           since: last,
           sync: 1,
           history: viewer && client.getQueryData(['picks', id, viewer.id]) ? 1 : 0,
-          pending: balls.find((b) => !b.ai)?.seq ?? 0,
+          // Locally inferred lines may also receive a late Gemini refinement.
+          pending: balls.find((b) => !b.ai)?.seq ?? balls.at(-8)?.seq ?? balls[0]?.seq ?? 0,
           ...(chat && { chatSince: chat.at(-1)?.id ?? 0 }),
         }
       }

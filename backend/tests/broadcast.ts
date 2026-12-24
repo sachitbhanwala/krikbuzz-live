@@ -107,7 +107,8 @@ test(
     const publish = t.mock.method(app.hub, 'publish')
     const rows = await Promise.all(fixtures.map((f) => tick(app.hub, true, 4, f.id)))
     assert.equal(publish.mock.calls.filter((c) => c.arguments[0].type === 'ball').length, 4)
-    for (const row of rows) assert.ok(row && !row.ai && row.commentary)
+    for (const row of rows)
+      assert.ok(row && row.ai && row.commentarySource === 'neural' && row.commentary)
     const otherWorker = new Broadcast()
     const coldStart = otherWorker.ready()
     release()
@@ -233,7 +234,7 @@ test('individual commentary follows the live ball and rejects invented scores', 
   })
   const first = await tick(app.hub, true, 4)
   const second = await tick(app.hub, true, 'Wd')
-  assert.ok(first && second && !first.ai && !second.ai)
+  assert.ok(first && second && first.ai && second.ai)
   assert.equal(publish.mock.calls.filter((c) => c.arguments[0].type === 'ball').length, 2)
   release()
   for (

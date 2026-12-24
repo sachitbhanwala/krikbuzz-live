@@ -186,7 +186,12 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     const stored = await db.ball.findUniqueOrThrow({
       where: { matchId_seq: { matchId: 'demo', seq: first.seq } },
     })
-    const { fanoutAt, type, ...wire } = first
+    const { fanoutAt, type, via, commentarySource, ...wire } = first
+    assert.equal(commentarySource, 'neural')
+    assert.ok(
+      first.ai && first.commentary.includes(first.bowler) && first.commentary.includes(first.batter),
+    )
+    assert.ok(['writer', 'redis'].includes(via))
     assert.deepEqual(wire, JSON.parse(JSON.stringify(stored)), 'wire preserves every stored field')
     assert.equal(first.score, 1)
     assert.ok(

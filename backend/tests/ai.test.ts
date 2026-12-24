@@ -234,3 +234,43 @@ test('semantic classification accepts only a relevant, available intent and no m
     assert.match(await answer(bad, recorded), /can’t answer/)
   assert.equal(model.mock.callCount(), count)
 })
+
+test('local commentary stays within delivery facts for all outcomes, even on ball six', (t) => {
+  const remote = t.mock.method(globalThis, 'fetch', async () => {
+    throw Error('unexpected network call')
+  })
+  const outcomes = [
+    [0, /no run|dot ball|unchanged/i],
+    [1, /single|one/i],
+    [2, /two|couple/i],
+    [3, /three|third/i],
+    [4, /four/i],
+    [6, /six/i],
+    ['W', /bowled/i],
+    ['Wd', /wide/i],
+    ['Nb', /no-ball/i],
+    ['B', /bye/i],
+    ['Lb', /leg bye/i],
+  ] as const
+  let closes = 0
+  for (const fixture of fixtures) {
+    let state = initial(1, fixture)
+    for (let i = 0; i < 5; i++) state = deliver(state, 2).state
+    for (const [kind, expected] of outcomes) {
+      const { delivery: b } = deliver(state, kind)
+      const text = line(b)
+      assert.equal(text, line({ ...b }))
+      assert.ok(text.includes(b.batter) && text.includes(b.bowler))
+      assert.match(text, expected)
+      assert.doesNotMatch(text, /[{}\r\n]/)
+      if (text.includes('End of over')) {
+        assert.ok(b.legal)
+        closes++
+      }
+      const remaining = text.replace(b.score + '/' + b.wickets, '').replace('End of over ' + b.over, '')
+      assert.doesNotMatch(remaining, /\d/)
+    }
+  }
+  assert.ok(closes > 0)
+  assert.equal(remote.mock.callCount(), 0)
+})

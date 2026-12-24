@@ -1,0 +1,70 @@
+{
+  "openings": [
+    "{bowler} to {batter} —",
+    "{batter} faces {bowler}.",
+    "{bowler} bowls to {batter}."
+  ],
+  "endings": {
+    "0": [
+      "No run.",
+      "Dot ball. Nothing added.",
+      "Keeps the score unchanged."
+    ],
+    "1": [
+      "A single off the bat.",
+      "They take one.",
+      "One run off the bat."
+    ],
+    "2": [
+      "They come back for two.",
+      "Two runs off the bat.",
+      "A couple added to the total."
+    ],
+    "3": [
+      "Back for a third run.",
+      "They run three.",
+      "Three runs off the bat."
+    ],
+    "4": [
+      "Four! Away to the boundary.",
+      "That finds the rope for four!",
+      "Four runs off the bat."
+    ],
+    "6": [
+      "Six! Over the rope.",
+      "That clears the boundary for six!",
+      "Six runs off the bat."
+    ],
+    "W": [
+      "Bowled! The stumps are down.",
+      "Wicket! Clean bowled.",
+      "Bowled! The stumps are hit."
+    ],
+    "Wd": [
+      "Wide. One extra, no legal ball.",
+      "Wide ball, one added to the total.",
+      "Called wide. One extra."
+    ],
+    "Nb": [
+      "No-ball. One extra.",
+      "No-ball, one added to the score.",
+      "No-ball! One added, and it won’t count as a legal delivery."
+    ],
+    "B": [
+      "They take a bye.",
+      "One bye, the batters cross.",
+      "A single bye added to the total."
+    ],
+    "Lb": [
+      "A leg bye adds one.",
+      "They cross for a leg bye.",
+      "One leg bye to the total."
+    ]
+  },
+  "suffixes": [
+    "",
+    "That makes it {score}.",
+    "The score is {score}.",
+    "End of over {over}, {score}."
+  ]
+}

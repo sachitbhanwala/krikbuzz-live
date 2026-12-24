@@ -46,7 +46,7 @@ try {
   ).json()
   assert.equal(starts.length, 4)
   const test = spawn(process.execPath, ['--import', 'tsx', 'backend/tests/load.ts'], {
-    env: { ...process.env, TARGET: target.join(','), CLIENTS: '50', BALLS: '6' },
+    env: { ...process.env, TARGET: target.join(','), CLIENTS: '50', BALLS: '6', REQUIRE_CLUSTER: '1' },
     stdio: 'inherit',
   })
   const [code] = await once(test, 'exit')

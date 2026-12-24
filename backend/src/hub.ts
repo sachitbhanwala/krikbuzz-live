@@ -227,7 +227,7 @@ export class Hub {
       this.scores.set(row.id, compactScore(snapshot(row)))
     }
     if (!env.REDIS_URL) return
-    const options = { maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: true }
+    const options = { family: 0, maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: true }
     this.pub = new Redis(env.REDIS_URL, options)
     this.sub = this.pub.duplicate()
     this.sub.on('close', () => {
@@ -237,7 +237,7 @@ export class Hub {
     this.sub.on('message', (_, data) => {
       try {
         const { source, event } = JSON.parse(data)
-        if (source !== this.source) this.local(event)
+        if (source !== this.source) this.local(event, 'redis')
       } catch (err) {
         report(err)
       }
@@ -304,7 +304,14 @@ export class Hub {
     const sync = await p.resume?.(head)
     p.resume = undefined
     if (!this.peers.has(p)) return
-    p.send({ type: 'ready', matchId: p.matchId, match: snapshot(head), sync })
+    p.send({
+      type: 'ready',
+      matchId: p.matchId,
+      match: snapshot(head),
+      sync,
+      gateway: this.source.slice(0, 8),
+      pubsub: this.sub?.status === 'ready' && this.pub?.status === 'ready',
+    })
     const queued = p.pending!
     p.pending = null
     for (const event of queued) this.dispatch(p, event)
@@ -329,10 +336,13 @@ export class Hub {
     }
     p.send(event)
   }
-  private local(event: Event) {
+  private local(event: Event, via: 'writer' | 'redis' | 'repair' = 'writer') {
     if (!fixtureFor(event.matchId)) return
     // A peer attaching after this event cannot receive it from the pending queue.
-    if (event.type === 'ball') this.reading.delete(event.matchId)
+    if (event.type === 'ball') {
+      this.reading.delete(event.matchId)
+      event = { ...event, via }
+    }
     if (event.type === 'standings') {
       const rankVersion = randomUUID()
       this.rankVersions.set(event.matchId, rankVersion)
@@ -366,7 +376,7 @@ export class Hub {
       const ball = await db.ball.findUniqueOrThrow({
         where: { matchId_seq: { matchId: id, seq: head.seq } },
       })
-      this.local(asBall(ball, head))
+      this.local(asBall(ball, head), 'repair')
     }
   }
   publish(event: Event) {

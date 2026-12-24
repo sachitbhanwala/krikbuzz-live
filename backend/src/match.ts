@@ -48,7 +48,8 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
     const { state, delivery, overTotal, settle } = deliver(prev, forced)
     const { round, innings, over } = delivery
     const seq = match.seq + 1
-    const text = env.GEMINI_COMMENTARY === 'cached' ? broadcast.render(delivery) : null
+    const guided = broadcast.render(delivery)
+    const text = guided ?? line(delivery)
     // A single write round trip under the same match lock. Settlement and
     // voiding touch disjoint overs and become visible with the scorecard.
     const settlements = settle
@@ -83,7 +84,7 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
         SELECT id, seq, round, "currentInnings", "lastAt", ${over}, ${delivery.ball}, ${delivery.batter},
           ${delivery.bowler}, ${delivery.runs}, ${delivery.extras}, ${delivery.extraType}, ${delivery.legal},
           ${delivery.totalRuns}, ${delivery.wicket}, ${delivery.score}, ${delivery.wickets}, ${delivery.legalBalls},
-          ${delivery.runRate}, ${text ?? line(delivery)}, ${text !== null}
+          ${delivery.runRate}, ${text}, true
         FROM advanced RETURNING *
       ) ${settlements} ${voids}
       SELECT saved.*, (
@@ -92,11 +93,12 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
       ) AS changed FROM saved`
     const { changed: standingsChanged, ...ball } = result
     const updated = { ...match, seq, state, lastAt: now, currentInnings: innings, round }
-    return { ball, updated, delivery, state, standingsChanged, overTotal }
+    return { ball, updated, delivery, state, standingsChanged, overTotal, guided: guided !== null }
   })
   if (!committed) return
   const { ball, updated, delivery, state, standingsChanged, overTotal } = committed
   const event = asBall(ball, updated)
+  event.commentarySource = committed.guided ? 'neural+gemini' : 'neural'
   hub.publish(event)
   if (ball.wicket) void notifyWicket(ball).catch(report)
   if (standingsChanged) {
@@ -111,7 +113,7 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
   void broadcast
     .ready()
     .then(async () => {
-      if (ball.ai) return
+      if (committed.guided && env.GEMINI_COMMENTARY === 'cached') return
       const individual = env.GEMINI_COMMENTARY === 'delivery' ? await deliveryCall(delivery) : null
       const text = individual ?? broadcast.render(delivery)
       if (!text) return

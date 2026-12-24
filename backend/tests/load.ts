@@ -19,6 +19,11 @@ let start: number | undefined
 const loop = monitorEventLoopDelay({ resolution: 10 })
 loop.enable()
 const edges = new Set<string>()
+const gateways = new Map<string, number>()
+const paths = new Map<string, number>()
+const sources = new Map<string, number>()
+const calls = new Map<number, string>()
+const requireCluster = process.env.REQUIRE_CLUSTER === '1'
 const lateClients = new Set<number>()
 const serverTimes: number[] = []
 const afterFanout: number[] = []
@@ -47,6 +52,8 @@ await Promise.all(
         ws.on('message', (data) => {
           const e = JSON.parse(data.toString())
           if (e.type === 'ready') {
+            if (requireCluster) assert.ok(e.pubsub && e.gateway, 'Redis must be connected at handshake')
+            gateways.set(e.gateway, (gateways.get(e.gateway) ?? 0) + 1)
             if (++ready === count) start = highest
             return
           }
@@ -55,6 +62,22 @@ await Promise.all(
           highest = Math.max(highest, last)
           if (start === undefined || last <= start) return
           const time = Date.now()
+          assert.ok(
+            e.ai &&
+              typeof e.commentary === 'string' &&
+              e.commentary.includes(e.bowler) &&
+              e.commentary.includes(e.batter) &&
+              !/[\r\n]/.test(e.commentary),
+            'Expected one grounded line per ball',
+          )
+          if (calls.has(last))
+            assert.equal(calls.get(last), e.commentary, 'commentary differs across clients')
+          calls.set(last, e.commentary)
+          sources.set(
+            e.commentarySource ?? 'unknown',
+            (sources.get(e.commentarySource ?? 'unknown') ?? 0) + 1,
+          )
+          paths.set(e.via ?? 'replay', (paths.get(e.via ?? 'replay') ?? 0) + 1)
           const list = times.get(last) ?? []
           list.push(time)
           times.set(last, list)
@@ -93,6 +116,9 @@ const stamps = [...created.values()]
 const gaps = stamps.slice(1).map((value, i) => value - stamps[i])
 console.log({
   edges: [...edges],
+  gateways: Object.fromEntries(gateways),
+  deliveryPaths: Object.fromEntries(paths),
+  commentary: Object.fromEntries(sources),
   maxProbeLoopMs: Math.round(loop.max / 1e6),
   lateClients: lateClients.size,
   maxBeforeFanoutMs: serverTimes.length ? Math.max(...serverTimes) : undefined,
@@ -107,6 +133,11 @@ console.log({
   maxSpreadMs: spread,
 })
 assert.equal(latencies.length, count * samples)
+assert.equal(calls.size, samples)
+if (requireCluster) {
+  assert.ok(gateways.size >= 2, 'Expected at least two distinct application processes')
+  assert.ok(paths.get('redis'), 'No deliveries reached subscribers via Redis')
+}
 // Rejoin from the start of the measurement window on a new connection.
 // A fresh live ball may arrive during the handshake. It must follow the replay.
 assert.ok(start !== undefined)
