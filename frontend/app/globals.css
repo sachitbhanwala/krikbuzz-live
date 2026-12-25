@@ -847,6 +847,32 @@ h2 svg,
   display: block;
   margin-top: 6px;
 }
+.passwordField {
+  position: relative;
+  margin-top: 6px;
+}
+.passwordField input {
+  margin-top: 0;
+  padding-right: 48px;
+  color: #c9d5e3;
+}
+.passwordField input::-ms-reveal {
+  display: none;
+}
+.passwordField button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border-radius: 8px;
+  outline-offset: -3px;
+}
+.passwordField button:hover,
+.passwordField button:focus-visible {
+  color: var(--mint);
+}
 .switch {
   border-radius: 11px;
   padding: 4px;

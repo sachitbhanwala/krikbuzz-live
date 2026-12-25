@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   Check,
+  Eye,
+  EyeOff,
   LockKeyhole,
   MessageCircle,
   Mic,
@@ -612,6 +614,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
 export function Account({ user, finish }: { user: User | null; finish: (message: string) => void }) {
   const { id } = useFixture()
   const [signup, mode] = useState(false),
+    [showPassword, setShowPassword] = useState(false),
     [error, fail] = useState(''),
     [pending, work] = useState(false)
   const client = useQueryClient()
@@ -666,6 +669,7 @@ export function Account({ user, finish }: { user: User | null; finish: (message:
                 type="button"
                 onClick={() => {
                   mode(!!i)
+                  setShowPassword(false)
                   fail('')
                 }}
               >
@@ -683,18 +687,30 @@ export function Account({ user, finish }: { user: User | null; finish: (message:
             Email
             <input name="email" autoComplete="email" type="email" required />
           </label>
-          <label>
-            Password
-            <input
-              name="password"
-              autoComplete={signup ? 'new-password' : 'current-password'}
-              type="password"
-              required
-              minLength={8}
-              maxLength={72}
-              placeholder="At least 8 characters"
-            />
-          </label>
+          <div>
+            <label htmlFor="account-password">Password</label>
+            <div className="passwordField">
+              <input
+                id="account-password"
+                name="password"
+                autoComplete={signup ? 'new-password' : 'current-password'}
+                type={showPassword ? 'text' : 'password'}
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                minLength={8}
+                maxLength={72}
+                placeholder="At least 8 characters"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword((visible) => !visible)}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+          </div>
           <Button disabled={pending}>
             {pending ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}
             <ArrowRight size={16} />
