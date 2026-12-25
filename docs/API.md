@@ -30,6 +30,12 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 
 User objects contain id, name, email and role. Email addresses are trimmed and lowercased. Passwords are bcrypt-hashed. Each login creates a seven-day session. Logout invalidates the token for that session everywhere, including any bearer copy. Other sessions remain valid. When both credentials are present the bearer takes precedence. Cookie-authenticated writes require the configured browser Origin. The browser never stores a bearer token in local storage.
 
+### Startup preview
+
+`GET /api/matches/:id/preview` returns `text/event-stream` with caching disabled. Each `data:` frame contains JSON with `id`, `seq`, `first` and `second`. Each innings has `score`, `wickets` and `legalBalls`. The second innings is `null` until the chase begins. The server sends the current total followed by updates and closes the stream after ten seconds. Disable buffering at the proxy.
+
+Use the preview for display while the full snapshot and socket load. Call `EventSource.close()` on handoff to prevent automatic reconnections. Resume from the last fully applied ball or snapshot, since the preview lacks commentary and individual delivery facts.
+
 ### Ask the match
 
 Send a question in English or Hindi. An optional `language` field selects the reply language (`en` or `hi`). If omitted, questions containing Devanagari receive Hindi replies and other questions receive English replies. For example, `{"question":"Who is on strike?","language":"hi"}` requests a Hindi answer. Clarifications and refusals use the same `answer` field.

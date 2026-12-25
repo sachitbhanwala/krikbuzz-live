@@ -73,4 +73,4 @@ cp .env.example .env
 
 Run `openssl rand -hex 32` twice. In `.env`, set `JWT_SECRET` and `POSTGRES_PASSWORD` to the two different values. Then run `docker compose up --build -d` and open [localhost:4080](http://localhost:4080).
 
-[Setup and testing](docs/SETUP.md) · [HTTP and WebSocket API](docs/API.md) · [Architecture and scaling](docs/ARCHITECTURE.md)
+[Setup and testing](docs/SETUP.md) · [Four-match smoke check](docs/SETUP.md#release-smoke-check) · [HTTP and WebSocket API](docs/API.md) · [Architecture and scaling](docs/ARCHITECTURE.md)
