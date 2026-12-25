@@ -4,7 +4,14 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 // Static Next exports need inline hydration scripts. Trust only this build's exact contents.
 const hashes = new Set()
 for (const path of readdirSync('out', { recursive: true }).filter((f) => f.endsWith('.html'))) {
-  const html = readFileSync('out/' + path, 'utf8')
+  let html = readFileSync('out/' + path, 'utf8')
+  if (path === 'index.html') {
+    // Next places inline scripts after blocking CSS. Start the public feed first.
+    const bootstrap = html.match(/<script id="score-bootstrap">[\s\S]*?<\/script>/)?.[0]
+    if (!bootstrap) throw Error('Missing score bootstrap')
+    html = html.replace(bootstrap, '').replace('<link ', () => bootstrap + '<link ')
+    writeFileSync('out/' + path, html)
+  }
   for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
     if (!body || /\bsrc\s*=/i.test(attrs)) continue
     hashes.add("'sha256-" + createHash('sha256').update(body).digest('base64') + "'")

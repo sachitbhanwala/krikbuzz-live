@@ -59,12 +59,21 @@ try {
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
   const seq = () =>
     page.evaluate(() => JSON.parse(localStorage.getItem('krikbuzz.score.v1')!).match.seq as number)
-  // Put a complete over between the HTTP snapshot and the socket handshake.
+  // Keep the full snapshot in flight while the public score stream advances.
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let captured!: () => void
+  const snapshot = new Promise<void>((resolve) => {
+    captured = resolve
+  })
   await page.route(
     '**/api/matches/demo',
     async (route) => {
       const response = await route.fetch()
-      for (let i = 0; i < 6; i++) await tick(app.hub, true, 1)
+      captured()
+      await held
       await route.fulfill({ response })
     },
     { times: 1 },
@@ -91,8 +100,21 @@ try {
       },
     })
   })()`)
-  await page.goto(origin)
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  const preview = page.locator('#live-preview')
+  try {
+    await preview.locator('strong').waitFor()
+    await snapshot
+    for (let i = 1; i <= 6; i++) {
+      await tick(app.hub, true, 1)
+      await preview.getByText('IND ' + i + '/0').waitFor()
+    }
+  } finally {
+    release()
+  }
   await page.locator('.live:not(.paused)').waitFor()
+  await preview.locator('strong').waitFor({ state: 'detached' })
+  assert.equal(count('preview'), 1)
   await page.evaluate(() => document.fonts.ready)
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
   await wait(300)

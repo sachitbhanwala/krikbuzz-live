@@ -103,6 +103,22 @@ export async function createApp(automatic = true) {
   router.get('/', async (_, res) => {
     res.json(await match.centre(res.locals.matchId))
   })
+  // Reuse the navigation's HTTP/2 connection for a short public score stream.
+  router.get('/preview', ipLimit(180), (req, res) => {
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    })
+    const stop = hub.preview(res.locals.matchId, (score) => {
+      if (!res.write('data: ' + JSON.stringify(score) + '\n\n')) res.end()
+    })
+    const timeout = setTimeout(() => res.end(), 10000)
+    res.once('close', () => {
+      clearTimeout(timeout)
+      stop()
+    })
+  })
   router.get('/balls', ipLimit(60), async (req, res) => {
     let after = cursor(req.query.since)
     const { matchId } = res.locals

@@ -83,6 +83,7 @@ export async function api<T>(path: string, body?: object, signal?: AbortSignal):
 }
 declare global {
   interface Window {
+    scorePreview?: { id: string; seq: number; stop: () => void }
     initialScore?: { id: string; request: Promise<Centre | null> }
   }
 }
@@ -131,13 +132,19 @@ export function useMatch() {
     )
   }, [alertKey])
   useEffect(() => {
+    const preview = window.scorePreview
+    if (preview && preview.id !== id) preview.stop()
     const versionKey = ['rankVersion', id]
     let alive = true
     let socket: ReturnType<typeof io> | undefined
     let retry: ReturnType<typeof setTimeout>
     let rankRefresh: ReturnType<typeof setTimeout> | undefined
     let lastAt = Date.now()
+    let ready = false
     function display(next: Centre) {
+      // The preview never advances the durable replay cursor.
+      if (window.scorePreview && ready && next.match.seq >= window.scorePreview.seq)
+        window.scorePreview.stop()
       latest.current = next
       setCentre(next)
       save(next)
@@ -149,6 +156,7 @@ export function useMatch() {
       if (alive) setAttempt((v) => v + 1)
     }
     function offline() {
+      window.scorePreview?.stop()
       setStatus('Offline')
       socket?.disconnect()
     }
@@ -206,7 +214,6 @@ export function useMatch() {
       let last = initial.match.seq
       let balls = initial.balls
       let summary = initial.summary
-      let ready = false
       const resumeQuery = () => {
         const chat = client.getQueryData<Message[]>(['messages', id])
         const viewer = client.getQueryData<User>(['user'])

@@ -112,6 +112,7 @@ async function browserResume(
   ])
   return { summary, commentary, messages, viewer, lastPick: latestPick?.id ?? 0 }
 }
+type Score = ReturnType<typeof compactScore>
 const channel = 'krikbuzz:' + new URL(env.DATABASE_URL).pathname
 export class Hub {
   private reading = new Map<string, Promise<Match>>()
@@ -119,7 +120,8 @@ export class Hub {
   private source = randomUUID()
   // A different instance or a restart must also invalidate the cached table.
   private rankVersions = new Map(fixtures.map((f) => [f.id, randomUUID()]))
-  private scores = new Map<string, ReturnType<typeof compactScore>>()
+  private scores = new Map<string, Score>()
+  private previews = new Map<string, Set<(score: Score) => void>>()
   private pub?: Redis
   private sub?: Redis
   private io: Server
@@ -264,6 +266,18 @@ export class Hub {
     await Promise.all([this.pub.connect(), this.sub.connect()])
     await this.sub.subscribe(channel)
   }
+  // Share the same ordered totals as the fixture strip while the UI starts.
+  preview(id: string, send: (score: Score) => void) {
+    const listeners = this.previews.get(id) ?? new Set()
+    this.previews.set(id, listeners)
+    listeners.add(send)
+    const current = this.scores.get(id)
+    if (current) send(current)
+    return () => {
+      listeners.delete(send)
+      if (!listeners.size) this.previews.delete(id)
+    }
+  }
   private attach(
     matchId: string,
     last: number,
@@ -374,12 +388,13 @@ export class Hub {
     ) {
       const score = compactScore(event.match)
       this.scores.set(score.id, score)
+      for (const send of this.previews.get(score.id) ?? []) send(score)
       this.io.to('ticker:' + score.id).emit('scores', [score])
     }
     for (const peer of this.peers) if (peer.matchId === event.matchId) this.dispatch(peer, event)
   }
   private async checkHead() {
-    if (!this.peers.size) return
+    if (!this.peers.size && !this.previews.size) return
     const heads = await db.match.findMany({
       select: { id: true, seq: true },
       where: { id: { in: fixtures.map((f) => f.id) } },

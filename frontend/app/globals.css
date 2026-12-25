@@ -82,6 +82,22 @@ h2,
   width: 92%;
   margin: auto;
 }
+#live-preview:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px clamp(10px, 3vw, 24px);
+  padding: 12px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: clamp(12px, 3.3vw, 16px);
+  font-weight: 600;
+}
+#live-preview strong {
+  color: var(--mint);
+  font-size: 11px;
+}
 .top {
   border-bottom: 1px solid #1c2634;
   background: #0d141f;

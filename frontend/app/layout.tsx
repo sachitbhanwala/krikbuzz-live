@@ -9,14 +9,48 @@ import { fixtures } from '../../backend/src/cricket'
 // Start the score request while the application bundle downloads.
 const loadScore = `(() => {
   if (!navigator.onLine) return
-  const ids = ${JSON.stringify(fixtures.map((fixture) => fixture.id))}
+  const teams = ${JSON.stringify(Object.fromEntries(fixtures.map((f) => [f.id, f.sides.map((s) => s.code)])))}
   const selected = new URLSearchParams(location.search).get('match')
-  const id = ids.includes(selected) ? selected : ids[0]
+  const id = Object.hasOwn(teams, selected) ? selected : 'demo'
+  const path = '/api/matches/' + id
+  if (window.EventSource) {
+    const stream = new EventSource(path + '/preview')
+    const stop = () => {
+      stream.close()
+      clearTimeout(timer)
+      document.getElementById('live-preview')?.replaceChildren()
+      window.scorePreview = undefined
+    }
+    const timer = setTimeout(stop, 10000)
+    window.scorePreview = { id, stop, seq: -1 }
+    stream.onerror = stop
+    stream.onmessage = event => {
+      const score = JSON.parse(event.data)
+      const preview = window.scorePreview
+      if (!preview || score.id !== id || score.seq <= preview.seq) return
+      const box = document.getElementById('live-preview')
+      if (!box) {
+        document.addEventListener('DOMContentLoaded', () => stream.onmessage?.(event), {once: true})
+        return
+      }
+      preview.seq = score.seq
+      const label = document.createElement('strong')
+      label.textContent = '● LIVE'
+      const lines = teams[id].map((code, i) => {
+        const card = i ? score.second : score.first
+        const line = document.createElement('span')
+        line.textContent = code + (card ? ' ' + card.score + '/' + card.wickets +
+          ' (' + Math.floor(card.legalBalls / 6) + '.' + (card.legalBalls % 6) + ')' : ' · Yet to bat')
+        return line
+      })
+      box.replaceChildren(label, ...lines)
+    }
+  }
   try {
     const key = 'krikbuzz.score.v1' + (id === 'demo' ? '' : '.' + id)
     if (localStorage.getItem(key)) return
   } catch {}
-  const request = fetch('/api/matches/' + id, { signal: AbortSignal.timeout(10000) })
+  const request = fetch(path, { signal: AbortSignal.timeout(10000) })
     .then(response => response.ok ? response.json() : null)
     .catch(() => null)
   window.initialScore = { id, request }
@@ -33,9 +67,17 @@ export default function Root({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <head>
-        <script dangerouslySetInnerHTML={{ __html: loadScore }} />
+        <script id="score-bootstrap" dangerouslySetInnerHTML={{ __html: loadScore }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <div
+          id="live-preview"
+          role="status"
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: '' }}
+        />
+        {children}
+      </body>
     </html>
   )
 }
