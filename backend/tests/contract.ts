@@ -171,15 +171,11 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       ),
     )
     assert.deepEqual(results.sort(), [201, 409])
-    let followed = false
-    client.ws.once('pong', () => {
-      followed = true
-    })
     await tick(a.hub, true, 'Wd')
     await request(api + '/predictions', input, adminToken, 409)
     await request(api + '/predictions', { ...input, over: 2 }, adminToken, 201)
     for (let i = 0; i < 6; i++) await tick(a.hub, true, 0)
-    await until(() => client.seqs().length === 7 && followed)
+    await until(() => client.seqs().length === 7)
     const first = client.events.find((e) => e.type === 'ball')
     assert.equal(first.extraType, 'Wd')
     assert.ok(Number.isInteger(first.fanoutAt))
@@ -402,4 +398,18 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       assert.deepEqual(fast.seqs(), [head + 1, head + 2, head + 3, head + 4])
     },
   )
+  await t.test('only live balls get a bounded series of recovery frames', async () => {
+    const { seq } = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    const feed = listen(seq - 1, url)
+    let controls = 0
+    feed.ws.on('pong', () => controls++)
+    await until(() => feed.events.some((e) => e.type === 'ready'))
+    await wait(250)
+    assert.equal(controls, 0, 'no follow-ups during replay')
+    await tick(a.hub, true, 1)
+    await until(() => feed.seqs().length === 2)
+    await wait(350)
+    assert.equal(controls, 3)
+    assert.deepEqual(feed.seqs(), [seq, seq + 1])
+  })
 })

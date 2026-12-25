@@ -129,7 +129,7 @@ export class Hub {
   private heartbeat: NodeJS.Timeout
   private repair: NodeJS.Timeout
   private followup?: NodeJS.Timeout
-  private sent = new Set<WebSocket>()
+  private followups = new Map<WebSocket, number>()
   constructor(server: HTTP) {
     const upgrades = new WindowLimit(180)
     const allowed = (req: import('node:http').IncomingMessage) =>
@@ -230,18 +230,27 @@ export class Hub {
     // A lost publication (Redis outage or a crashed writer) is recoverable from Postgres.
     this.repair = setInterval(() => this.checkHead().catch(report), 450)
   }
-  // On a quiet stream a dropped ball frame can be the last TCP segment
-  // for over two seconds. A later packet lets the receiver signal a gap.
-  // An unsolicited Pong needs no client reply and never enters JSON replay.
+  // A lost final segment can otherwise wait a full ball interval for new data.
+  // Three spaced, empty Pongs give TCP multiple chances to signal a gap.
+  // They require no client reply and never enter the JSON feed or replay.
   private afterLiveBall(ws: WebSocket) {
-    this.sent.add(ws)
+    this.followups.set(ws, 3)
     if (this.followup) return
-    this.followup = setTimeout(() => {
-      this.followup = undefined
-      for (const socket of this.sent)
-        if (socket.readyState === WebSocket.OPEN && !socket.bufferedAmount) socket.pong()
-      this.sent.clear()
-    }, 100)
+    this.followup = setInterval(() => {
+      for (const [socket, remaining] of this.followups) {
+        if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount) {
+          this.followups.delete(socket)
+          continue
+        }
+        socket.pong()
+        if (remaining === 1) this.followups.delete(socket)
+        else this.followups.set(socket, remaining - 1)
+      }
+      if (!this.followups.size) {
+        clearInterval(this.followup)
+        this.followup = undefined
+      }
+    }, 45)
   }
   async connect() {
     for (const row of await db.match.findMany({ where: { id: { in: fixtures.map((f) => f.id) } } })) {
@@ -421,8 +430,8 @@ export class Hub {
     this.pub?.publish(channel, JSON.stringify({ event, source: this.source })).catch(report)
   }
   async close() {
-    clearTimeout(this.followup)
-    this.sent.clear()
+    clearInterval(this.followup)
+    this.followups.clear()
     clearInterval(this.heartbeat)
     clearInterval(this.repair)
     this.pub?.disconnect()
