@@ -18,6 +18,7 @@
     "admin": "node --env-file-if-exists=.env --import tsx backend/src/admin.ts",
     "test": "node --import tsx --test backend/tests/*.test.ts",
     "integration": "node --env-file-if-exists=.env --import tsx --test --test-concurrency=1 backend/tests/contract.ts backend/tests/security.ts backend/tests/broadcast.ts",
+    "smoke": "node --import tsx backend/tests/smoke.ts",
     "load": "node --import tsx backend/tests/load.ts",
     "check": "tsc -p backend/tests && tsc -p frontend --noEmit",
     "browser": "node --env-file-if-exists=.env --import tsx backend/tests/browser.ts",

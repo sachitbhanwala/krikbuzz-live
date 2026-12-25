@@ -100,6 +100,32 @@ npm run cluster
 
 For the [CI environment](../.github/workflows/regression.yml), PostgreSQL and Redis run in containers. The browser suite simulates external push and speech services. For a device check, enable alerts and wait for a wicket with the tab closed. Try a voice question with microphone permission. For offline recovery, visit online first, disconnect, reload the saved scorecard, then reconnect after several deliveries.
 
+## Release smoke check
+
+Run this read-only check against one origin serving the current release candidate. The [public workflow](../.github/workflows/live-smoke.yml) runs it before the 50-client test.
+
+```sh
+TARGET=http://127.0.0.1:4080 npm run smoke
+```
+
+The [smoke test](../backend/tests/smoke.ts) checks database health and the four live fixture IDs. For each fixture it reads two consecutive [preview scores](API.md#startup-preview), connects to the WebSocket from the first cursor, verifies that the missed ball arrives before `ready`, then waits for a live ball. It compares runs, wickets and legal balls with the second preview and checks the ordered delivery facts against REST history. Additional stored balls after the measured window are allowed.
+
+If the preview times out, check that the proxy forwards `text/event-stream` without buffering. If replay fails, compare the fixture ID and last applied sequence across the browser, socket and `/balls?since=` response. The check fails on a measured interval over three seconds. Use the separate load test below for client latency.
+
+### Local results on 25 December 2026
+
+Tested the production build of [development at e9d4a3c](https://github.com/sachitbhanwala/krikbuzz-live/commit/e9d4a3ced1220b14d7e2c448fc25a2e4ad1346f6) with the new smoke check on macOS, Node 22.12.0 and PostgreSQL 15.14. Two empty test databases applied all five migrations. One Node process served the smoke and load tests over loopback with local commentary, without Redis or external AI calls.
+
+| Check | Observed result |
+| --- | --- |
+| Build and tests | Clean locked install, production build and TypeScript checks passed. Node reported 19 unit tests and 20 integration tests passing, including parent suites. No skips. |
+| Browser | Headless Chrome passed startup score display, 320 px keyboard and touch checks, match switching, login, predictions, chat, Q&A, offline reload and four-ball recovery. |
+| Four fixtures | Each socket replayed one missed delivery and received a new live ball. Scores agreed with the preview and REST history. Intervals ranged from 2,251 to 2,253 ms. |
+| Fault checks | A temporary local server simulated a wrong fixture, skipped preview sequence, premature ready event, incorrect preview runs and mismatched stored total. The probe rejected all five. |
+| Demo load | 50 clients received ten balls each. All 500 deliveries arrived, with p95 of 9 ms, maximum of 11 ms, maximum spread of 4 ms and longest ball interval of 2,254 ms. Replay was contiguous through sequence 13. |
+
+Repeat the checks from the evaluation region after deployment. The public measurements below cover a separate run.
+
 ## Delivery tests
 
 Run the read-only probe against two Redis-connected replicas with synchronized clocks. Set `TARGET` to your own deployment, or omit `REQUIRE_CLUSTER` for one local process.

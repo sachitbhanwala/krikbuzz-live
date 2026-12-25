@@ -31,8 +31,7 @@ jobs:
           package-manager-cache: false
       - name: Install locked probe dependencies
         run: npm ci --ignore-scripts --workspace backend --include-workspace-root --no-audit --no-fund
-      - name: Check public API and WebSocket sequence and latency
-        run: |
-          curl --max-time 15 -fsS "$TARGET/api/health" | jq -e '. == {"status":"ok"}'
-          curl --max-time 15 -fsS "$TARGET/api/matches" | jq -e '.[0].id == "demo" and .[0].status == "live"'
-          npm run load
+      - name: Verify all four previews, live handoff and REST replay
+        run: npm run smoke
+      - name: Check demo latency and delivery to 50 subscribers
+        run: npm run load
