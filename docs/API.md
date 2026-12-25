@@ -1,3 +1,5 @@
+[Home](../README.md) · [Setup](SETUP.md) · [Architecture](ARCHITECTURE.md)
+
 # HTTP and WebSocket reference
 
 All paths share one origin. Send JSON and `Content-Type: application/json` on POSTs. Protected routes accept `Authorization: Bearer <token>` or the same-origin HttpOnly session cookie. Use `GET /api/matches` to discover the live fixtures. Replace `:id` with `demo`, `eng-nz`, `pak-sa` or `sl-ban`. The original `demo` remains first. Unknown match IDs return 404. Each delivery cursor belongs to a single match.
@@ -13,6 +15,7 @@ All paths share one origin. Send JSON and `Content-Type: application/json` on PO
 | POST /api/auth/logout | Browser or bearer | 204, revokes this session and clears its matching browser cookie |
 | GET /api/matches | Public | 200, array of snapshots with `id`, `name`, `team1`, `team2`, `venue`, `seq`, `state` and `next` |
 | GET /api/matches/:id | Public | 200 and `{match,balls,summary}` for current round and most recent recap |
+| GET /api/matches/:id/preview | Public | 200, short-lived server-sent events with compact public totals while the browser connects |
 | GET /api/matches/:id/balls?since=123 | Public | 200 and `{"balls":[...]}`, exclusive cursor in ascending order, across rounds |
 | POST /api/matches/:id/predictions | Signed in | 201, created pick for the advertised next over |
 | GET /api/matches/:id/predictions | Signed in | 200, latest 50 picks for this user, newest first |
@@ -39,7 +42,7 @@ Read `next` from the match snapshot. Send the supplied innings and over (both st
 {"innings":1,"over":5,"bucket":"6-10"}
 ```
 
-The example is valid only while over 5 is open. The server serializes picks with deliveries. A pending pick has null points. An unplayed over is marked void. Only settled, non-void picks count in the accuracy denominator. Ties in points break on correct count and then user ID.
+The example is valid only while over 5 is open. Each fan can make one pick per over. The first delivery locks the pick, even if it is a wide or no-ball. An exact bucket earns 10 points, an adjacent bucket earns 3 and any other pick earns 0. A pending pick has null points. An unplayed over is marked void. Only settled, non-void picks count in the accuracy denominator. Ties in points break on correct count and then user ID.
 
 ### Errors
 
@@ -50,8 +53,9 @@ Errors use `{"error":"message"}`. Typical codes include 400 for malformed reques
 Use a native client at `/ws?matchId=demo&since=123`. The browser opens the WebSocket-only Socket.IO transport at `/socket.io/` while fetching the first score. It sends the match ID and cursor in the Socket.IO `auth` payload once the score arrives. Existing Socket.IO clients can still supply these fields in the query. Socket.IO emits JSON objects on the event named `event`. Native clients receive plain JSON frames.
 
 ```js
+const { match } = await fetch('/api/matches/demo').then(response => response.json())
 const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-let last = 0
+let last = match.seq
 const socket = new WebSocket(scheme + '://' + location.host + '/ws?matchId=demo&since=' + last)
 socket.onmessage = ({ data }) => {
   const event = JSON.parse(data)
@@ -62,7 +66,7 @@ socket.onmessage = ({ data }) => {
 }
 ```
 
-For an initial visit, load the current snapshot first and start the socket at its sequence to avoid replaying historical rounds. Reconnect from the last **applied** sequence.
+Run the example in the browser console on the match centre origin. It starts at the current snapshot to avoid replaying historical rounds. On reconnect, supply the last **applied** sequence. The preview only displays totals and never advances the replay cursor.
 
 Each connection receives the selected fixture's events. The browser requests `scores=1` on the same socket to receive a separate `scores` event with compact public totals for the other fixtures, initially as a list and subsequently as individual updates in one-element arrays. The open fixture's total comes from its normal feed. The native WebSocket contract is unchanged.
 

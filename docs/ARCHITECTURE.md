@@ -1,10 +1,12 @@
+[Home](../README.md) · [Setup](SETUP.md) · [API](API.md)
+
 # How the match centre works
 
 The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. Each fixture advances independently even when there are no viewers.
 
 ```mermaid
 flowchart TD
-    F[Fan on phone or desktop] -->|HTTPS and WSS| E[Nginx and Next.js export]
+    F[Fan on phone or desktop] -->|HTTPS and WSS| E[Railway edge or local Nginx]
     E -->|REST or upgraded socket| A[Express and hub A]
     E -->|REST or upgraded socket| B[Express and hub B]
     A <-->|live events| R[(Redis Pub/Sub)]
@@ -18,7 +20,9 @@ flowchart TD
     P --> F
 ```
 
-Local single-process mode serves the same static build from Express. The browser connects via WebSocket-only Socket.IO. Native WebSockets use a separate upgrade path at `/ws`. This keeps the required JSON protocol free of Socket.IO framing. No session affinity is needed after an upgraded connection is established.
+Railway runs the Express service on two replicas. Each serves the Next.js static export and the API. Docker Compose uses Nginx to serve the export and proxy requests to the two API containers. Local single-process mode serves the same build from Express.
+
+The browser connects via WebSocket-only Socket.IO. Native WebSockets use a separate upgrade path at `/ws`. This keeps the JSON protocol free of Socket.IO framing. No session affinity is needed after an upgraded connection is established.
 
 ## Data model
 
@@ -46,11 +50,19 @@ The projection avoids re-aggregating an entire innings on each request. The deli
 
 Run rate is six times runs divided by legal balls. The display 12.3 means 75 balls, not 12.3 decimal overs. The second innings targets one more than the first total. The game ends on target, ten wickets or 120 legal balls. The next tick begins another round without resetting the sequence.
 
+## First visit and offline access
+
+On Railway, a fresh navigation can include compact totals from the local gateway. A short-lived event stream at `/api/matches/:id/preview` updates the score while the app opens its socket and loads the current round. The preview closes once the full feed catches up, or after ten seconds. It never modifies the saved sequence.
+
+After an online visit, the service worker caches the app shell and static assets. A returning browser can show its saved public scorecard offline and resume from the last applied sequence when the network returns. Private API responses stay out of the offline cache.
+
 ## How reconnect works
 
 Suppose the device has committed sequence 404. It reconnects with `since=404`. The hub first registers a peer in buffering mode, then reads the database head, say 409. It loads 405 through 409 in ascending pages of at most 250. Publications arriving during the reads remain queued. The hub sends a ready snapshot at 409 and drains the queue, skipping any sequence at or below the last one sent. A buffered 410 is now safe to deliver.
 
-If 412 arrives before 411, the peer goes back to replay instead of jumping to 412. A server-side check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. Raw clients get ping/pong checks. Both transports pause replay between pages under backpressure. A peer that exceeds the buffer ceiling or waits over 15 seconds for a page to drain must reconnect. A new browser visit fetches only the current round before opening the socket. A returning browser reads its saved public snapshot first. Its cursor advances with the applied snapshot. An old cursor ahead of a restored database triggers a reset frame.
+If 412 arrives before 411, the peer resumes replay from 410. A server check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. A cursor ahead of a restored database triggers a reset frame. Both transports pause replay between pages under backpressure. A peer that exceeds the buffer ceiling or waits over 15 seconds for a page to drain must reconnect.
+
+For native WebSockets the hub follows each live ball with up to three empty Pong frames, spaced about 45 ms apart. These give TCP more opportunities to detect a gap on a quiet connection. The hub skips congested sockets. These controls carry no JSON and never enter ordered replay.
 
 Concurrent reconnects to a match share an in-flight database read of the current sequence. A new delivery invalidates that read for later arrivals. Each peer retains an independent cursor, pending queue and backpressure limit.
 
