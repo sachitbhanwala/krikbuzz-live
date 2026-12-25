@@ -160,7 +160,7 @@ test('common English variants, transcription errors and one typo need no provide
   assert.equal(model.mock.callCount(), 0)
 })
 
-test('Hindi and Hinglish use the same verified facts, including a chase', async (t) => {
+test('Hindi and English use the same verified facts, including a chase', async (t) => {
   const model = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 503 }))
   const card = facts(state, delivery, 7)
   for (const [q, expected] of [
@@ -179,11 +179,11 @@ test('Hindi and Hinglish use the same verified facts, including a chase', async 
     ['Kitne wickets gire?', /0 wickets/],
     ['Sabse zyada runs kisne banaye?', /Rohit Sharma.*4/],
     ['Last over mein kitne runs bane?', /7 run/],
-    ['Abhi batting kaun kar raha hai?', /Rohit Sharma strike/],
+    ['Abhi batting kaun kar raha hai?', /Rohit Sharma is on/],
     ['Run rate kya hai?', /24.00 run/],
     ['Abhi strike पर कौन hai?', /स्ट्राइक/],
     ['Rohit ke kitne run hain?', /4 run/],
-    ['Kitne run chahiye?', /Pehli innings/],
+    ['Kitne run chahiye?', /end of the first innings/],
     ['कौन जीतेगा?', /नहीं/],
   ] as const)
     assert.match(await answer(q, card), expected, q)
@@ -193,8 +193,8 @@ test('Hindi and Hinglish use the same verified facts, including a chase', async 
   const second = facts(chase.state, chase.delivery, null)
   assert.match(await answer('How many runs left to win?', second), /4 runs from 119 balls/)
   assert.match(await answer('जीतने के लिए कितने रन चाहिए?', second), /119 गेंदों में 4 रन/)
-  assert.match(await answer('Kitne run chahiye?', second), /119 balls mein 4 run/)
-  assert.match(await answer('कितने रन चाहिए?', second, 'hinglish'), /119 balls mein 4 run/)
+  assert.match(await answer('Kitne run chahiye?', second), /4 runs from 119 balls/)
+  assert.match(await answer('कितने रन चाहिए?', second, 'en'), /4 runs from 119 balls/)
   assert.match(await answer('Run rate kya hai?', card, 'hi'), /24.00 रन/)
   assert.equal(model.mock.callCount(), 0)
 })
@@ -220,7 +220,7 @@ test('semantic classification accepts only a relevant, available intent and no m
   }
   result = { intent: 'top' }
   assert.equal(await answer(q, recorded), recorded.top)
-  assert.match(await answer('Batting mein leader kaun hai?', recorded), /Sabse zyada/)
+  assert.equal(await answer('Batting mein leader kaun hai?', recorded), recorded.top)
   assert.match(await answer('बैटिंग में कौन आगे है?', recorded), /सबसे/)
   result = { intent: 'clarify' }
   assert.match(await answer('Batting update?', recorded), /Which match/)

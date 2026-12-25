@@ -199,7 +199,7 @@ export async function createApp(automatic = true) {
     const { question, language } = z
       .object({
         question: z.string().trim().min(1).max(350),
-        language: z.enum(['en', 'hi', 'hinglish']).optional(),
+        language: z.enum(['en', 'hi']).optional(),
       })
       .parse(req.body)
     res.json(await match.ask(res.locals.matchId, question, language))

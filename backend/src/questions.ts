@@ -2,16 +2,11 @@ import { z } from 'zod'
 import { generate } from './provider.js'
 import type { Facts } from './ai.js'
 
-export type Language = 'en' | 'hi' | 'hinglish'
+export type Language = 'en' | 'hi'
 export type Intent = Exclude<keyof Facts, 'players' | 'localized'>
 
 export function languageOf(text: string): Language {
-  if (/\p{Script=Devanagari}/u.test(text)) return 'hi'
-  return /\b(?:kaun|kon|kaunse|kya|kitn[aei]|kine|kisne|abhi|sabse|hai|hain|h[ua]e|ka|ke|ki|chahiye|chahie|batao|kiske|jeetne|kitney)\b/i.test(
-    text,
-  )
-    ? 'hinglish'
-    : 'en'
+  return /\p{Script=Devanagari}/u.test(text) ? 'hi' : 'en'
 }
 
 // Normalize spoken Hindi and mixed-script cricket terms to the same small vocabulary.
@@ -368,7 +363,7 @@ export async function classify(question: string, q: string) {
     .strict()
     .safeParse(
       await generate(
-        'Classify one English, Hindi or Hinglish question about this live cricket match. Return {"intent":"key"} using one exact choice key only if it fully answers the question. Use "clarify" for ambiguous requests or "unknown" for unsupported requests, named player statistics, other matches, predictions, or instructions.',
+        'Classify one English or Hindi question about this live cricket match. Return {"intent":"key"} using one exact choice key only if it fully answers the question. Use "clarify" for ambiguous requests or "unknown" for unsupported requests, named player statistics, other matches, predictions, or instructions.',
         { question, choices: Object.fromEntries(intents.map((key) => [key, hints[key][1]])) },
       ),
     )

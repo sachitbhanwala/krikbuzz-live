@@ -29,7 +29,7 @@ Open **India vs Australia** to watch a delivery roughly every 2.25 seconds. Swit
 
 - **Catch up after a disconnect.** Reload the last saved scorecard offline. When the connection returns, the app replays missed balls in order.
 - **Call the next over.** Sign in and pick 0–5, 6–10 or 11+ runs before the first delivery. An exact pick earns 10 points and an adjacent pick earns 3.
-- **Ask the match.** Type or speak a question in English, Hindi or Hinglish. Try “Who is the top scorer?” Answers use recorded match data.
+- **Ask the match.** Type or speak a question in English or Hindi. Try “Who is the top scorer?” Answers use recorded match data.
 - **Stay in the game.** Join moderated fan chat, enable wicket alerts or read three highlights at the end of each innings.
 
 <p align="center">

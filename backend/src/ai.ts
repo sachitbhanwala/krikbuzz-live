@@ -60,91 +60,52 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
   const tied = (players: { name: string }[]) => players.map((p) => p.name).join(' and ')
   const sixes = leaders.reduce((n, p) => n + p.sixes, 0)
   const fours = leaders.reduce((n, p) => n + p.fours, 0)
-  const playerLine = (p: Card['bat'][number], hi: boolean) =>
-    hi
-      ? `${p.name} ने ${p.balls} गेंदों में ${p.runs} रन बनाए हैं।`
-      : `${p.name} ne ${p.balls} balls mein ${p.runs} run banaye hain.`
-  function localized(key: Intent, language: Language) {
-    const hi = language === 'hi'
-    const lead = scorers.map((p) => p.name).join(hi ? ' और ' : ' aur ')
-    const bestNames = bowlers.map((b) => b.name).join(hi ? ' और ' : ' aur ')
+  function localized(key: Intent) {
+    const lead = scorers.map((p) => p.name).join(' और ')
+    const bestNames = bowlers.map((b) => b.name).join(' और ')
     const rr = rate(c.score, c.legalBalls).toFixed(2)
     const target = state.first ? state.first.score + 1 : null
     const runs = target === null ? null : target - c.score
     const remaining = 120 - c.legalBalls
     switch (key) {
       case 'score':
-        return hi
-          ? `${c.team} का स्कोर ${overs(c.legalBalls)} ओवर में ${c.score}/${c.wickets} है।`
-          : `${c.team} ka score ${overs(c.legalBalls)} overs mein ${c.score}/${c.wickets} hai.`
+        return `${c.team} का स्कोर ${overs(c.legalBalls)} ओवर में ${c.score}/${c.wickets} है।`
       case 'top':
-        if (!leaders[0].runs)
-          return hi ? 'अभी किसी बल्लेबाज़ ने रन नहीं बनाया है।' : 'Abhi kisi batter ne run nahi banaya hai.'
-        return hi
-          ? `सबसे ज़्यादा रन ${lead} ने बनाए हैं (${leaders[0].runs})।`
-          : `Sabse zyada run ${lead} ne banaye hain (${leaders[0].runs}).`
+        if (!leaders[0].runs) return 'अभी किसी बल्लेबाज़ ने रन नहीं बनाया है।'
+        return `सबसे ज़्यादा रन ${lead} ने बनाए हैं (${leaders[0].runs})।`
       case 'batter':
-        return hi
-          ? `${bat.name} स्ट्राइक पर हैं। ${bat.balls} गेंदों में ${bat.runs} रन।`
-          : `${bat.name} strike par hain. ${bat.balls} balls mein ${bat.runs} run.`
+        return `${bat.name} स्ट्राइक पर हैं। ${bat.balls} गेंदों में ${bat.runs} रन।`
       case 'bowling':
-        return hi
-          ? `${c.bowl[c.bowler].name} गेंदबाज़ी कर रहे हैं।`
-          : `${c.bowl[c.bowler].name} bowling kar rahe hain.`
+        return `${c.bowl[c.bowler].name} गेंदबाज़ी कर रहे हैं।`
       case 'bowler':
-        if (!best[0].wickets)
-          return hi ? 'अभी किसी गेंदबाज़ ने विकेट नहीं लिया है।' : 'Abhi kisi bowler ne wicket nahi liya hai.'
-        return hi
-          ? `सबसे ज़्यादा विकेट ${bestNames} ने लिए हैं (${best[0].wickets})।`
-          : `Sabse zyada wickets ${bestNames} ne liye hain (${best[0].wickets}).`
+        if (!best[0].wickets) return 'अभी किसी गेंदबाज़ ने विकेट नहीं लिया है।'
+        return `सबसे ज़्यादा विकेट ${bestNames} ने लिए हैं (${best[0].wickets})।`
       case 'rate':
-        return hi ? `मौजूदा रन रेट ${rr} रन प्रति ओवर है।` : `Current run rate ${rr} run per over hai.`
+        return `मौजूदा रन रेट ${rr} रन प्रति ओवर है।`
       case 'wickets':
-        return hi
-          ? `इस पारी में ${c.team} ने ${c.wickets} विकेट खोए हैं।`
-          : `Is innings mein ${c.team} ne ${c.wickets} wickets khoye hain.`
+        return `इस पारी में ${c.team} ने ${c.wickets} विकेट खोए हैं।`
       case 'target':
-        return hi
-          ? `${c.team} को जीतने के लिए ${target} रन का लक्ष्य मिला है।`
-          : `${c.team} ka target ${target} run hai.`
+        return `${c.team} को जीतने के लिए ${target} रन का लक्ष्य मिला है।`
       case 'need':
-        return hi
-          ? `जीतने के लिए ${remaining} गेंदों में ${runs} रन चाहिए।`
-          : `Jeetne ke liye ${remaining} balls mein ${runs} run chahiye.`
+        return `जीतने के लिए ${remaining} गेंदों में ${runs} रन चाहिए।`
       case 'over':
-        return hi ? `पिछले ओवर में ${lastOver} रन बने।` : `Pichle over mein ${lastOver} run bane.`
+        return `पिछले ओवर में ${lastOver} रन बने।`
       case 'overs':
-        return hi
-          ? `${overs(c.legalBalls)} ओवर (${c.legalBalls} वैध गेंदें) हो चुके हैं।`
-          : `${overs(c.legalBalls)} overs (${c.legalBalls} legal balls) ho chuke hain.`
+        return `${overs(c.legalBalls)} ओवर (${c.legalBalls} वैध गेंदें) हो चुके हैं।`
       case 'extras':
-        return hi ? `इस पारी में ${c.extras} अतिरिक्त रन मिले।` : `Is innings mein ${c.extras} extras mile.`
+        return `इस पारी में ${c.extras} अतिरिक्त रन मिले।`
       case 'partnership':
-        return hi
-          ? `मौजूदा साझेदारी ${c.pairBalls} गेंदों में ${c.partnership} रन की है।`
-          : `Current partnership ${c.pairBalls} balls mein ${c.partnership} run ki hai.`
+        return `मौजूदा साझेदारी ${c.pairBalls} गेंदों में ${c.partnership} रन की है।`
       case 'sixes':
-        if (sixes === 1) return hi ? 'मैच में 1 छक्का लगा है।' : 'Match mein 1 chhakka laga hai.'
-        return hi ? `मैच में ${sixes} छक्के लगे हैं।` : `Match mein ${sixes} chhakke lage hain.`
+        if (sixes === 1) return 'मैच में 1 छक्का लगा है।'
+        return `मैच में ${sixes} छक्के लगे हैं।`
       case 'fours':
-        if (fours === 1) return hi ? 'मैच में 1 चौका लगा है।' : 'Match mein 1 chauka laga hai.'
-        return hi ? `मैच में ${fours} चौके लगे हैं।` : `Match mein ${fours} chauke lage hain.`
+        if (fours === 1) return 'मैच में 1 चौका लगा है।'
+        return `मैच में ${fours} चौके लगे हैं।`
       case 'delivery': {
         if (!last) return null
-        const label = last.wicket
-          ? hi
-            ? 'विकेट'
-            : 'wicket'
-          : last.extraType
-            ? hi
-              ? 'अतिरिक्त रन'
-              : 'extra run'
-            : hi
-              ? 'रन'
-              : 'run'
-        return hi
-          ? `पिछली गेंद पर ${last.wicket ? label : last.totalRuns + ' ' + label}।`
-          : `Pichli ball par ${last.wicket ? label : last.totalRuns + ' ' + label}.`
+        const label = last.wicket ? 'विकेट' : last.extraType ? 'अतिरिक्त रन' : 'रन'
+        return `पिछली गेंद पर ${last.wicket ? label : last.totalRuns + ' ' + label}।`
       }
     }
   }
@@ -167,7 +128,7 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
       .map((p) => ({
         name: p.name.toLowerCase(),
         label: p.name,
-        localized: (hi: boolean) => playerLine(p, hi),
+        localized: () => `${p.name} ने ${p.balls} गेंदों में ${p.runs} रन बनाए हैं।`,
         text: leaders.includes(p)
           ? p.name +
             ' has scored ' +
@@ -214,18 +175,10 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
 export type Facts = ReturnType<typeof facts>
 export async function answer(question: string, stats: Facts, language: Language = languageOf(question)) {
   const hi = language === 'hi'
-  const decline =
-    language === 'en'
-      ? refusal
-      : hi
-        ? 'मैच के रिकॉर्ड से इसका जवाब नहीं मिल सकता।'
-        : 'Match ke record se iska jawab nahi mil sakta.'
-  const clarify =
-    language === 'en'
-      ? 'Do you mean the team score, a batter’s runs or runs needed to win?'
-      : hi
-        ? 'आप टीम का स्कोर, किसी बल्लेबाज़ के रन या जीत के लिए बाकी रन पूछ रहे हैं?'
-        : 'Team ka score, kisi batter ke run ya jeetne ke liye baaki run?'
+  const decline = hi ? 'मैच के रिकॉर्ड से इसका जवाब नहीं मिल सकता।' : refusal
+  const clarify = hi
+    ? 'आप टीम का स्कोर, किसी बल्लेबाज़ के रन या जीत के लिए बाकी रन पूछ रहे हैं?'
+    : 'Do you mean the team score, a batter’s runs or runs needed to win?'
   const q = normalize(question)
   if (/^(?:how many runs|runs?|kitne runs?|kitna|kitne|how many)$/.test(q)) return clarify
   const key = localIntent(q)
@@ -238,39 +191,27 @@ export async function answer(question: string, stats: Facts, language: Language 
       const names = players.map((p) => p.label).join(' / ')
       return hi
         ? `किस बल्लेबाज़ की बात कर रहे हैं? ${names}`
-        : language === 'hinglish'
-          ? `Kis batter ki baat kar rahe hain? ${names}`
-          : `I can’t answer without a full name. Which batter do you mean? ${names}`
+        : `I can’t answer without a full name. Which batter do you mean? ${names}`
     }
     if (!players[0]?.text) return decline
-    return language === 'en' ? players[0].text : players[0].localized(hi)
+    return hi ? players[0].localized() : players[0].text
   }
   // Resolve only the intent with Gemini. Never send scorecard numbers or accept generated prose.
   const intent = key ?? (await classify(question, q))
   if (intent === 'clarify')
-    return hi
-      ? 'कृपया बताइए कि आप मैच का कौन सा आँकड़ा जानना चाहते हैं?'
-      : language === 'hinglish'
-        ? 'Match ka kaunsa stat jaanna hai?'
-        : 'Which match statistic do you mean?'
+    return hi ? 'कृपया बताइए कि आप मैच का कौन सा आँकड़ा जानना चाहते हैं?' : 'Which match statistic do you mean?'
   if (!intent) return decline
   const fact = stats[intent]
   if (!fact) {
     if (intent === 'over')
-      return hi
-        ? 'अभी एक भी ओवर पूरा नहीं हुआ है।'
-        : language === 'hinglish'
-          ? 'Abhi ek bhi over poora nahi hua hai.'
-          : refusal + ' No over has been completed yet.'
+      return hi ? 'अभी एक भी ओवर पूरा नहीं हुआ है।' : refusal + ' No over has been completed yet.'
     if ((intent === 'need' || intent === 'target') && !stats.target)
       return hi
         ? 'पहली पारी खत्म होने पर लक्ष्य तय होगा।'
-        : language === 'hinglish'
-          ? 'Pehli innings ke baad target tay hoga.'
-          : 'The target will be set at the end of the first innings.'
+        : 'The target will be set at the end of the first innings.'
     return decline
   }
-  return language === 'en' ? fact : (stats.localized(intent, language) ?? decline)
+  return hi ? (stats.localized(intent) ?? decline) : fact
 }
 export async function highlights(c: Card) {
   const leader = top(c)[0],

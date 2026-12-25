@@ -32,7 +32,7 @@ User objects contain id, name, email and role. Email addresses are trimmed and l
 
 ### Ask the match
 
-Send a question in English, Hindi or Hinglish. An optional `language` field selects the reply language (`en`, `hi` or `hinglish`). Omit it to infer a language from the input. For example, `{"question":"स्ट्राइक पर कौन है?","language":"hinglish"}` requests a Roman-script Hinglish answer. Clarifications and refusals use the same `answer` field.
+Send a question in English or Hindi. An optional `language` field selects the reply language (`en` or `hi`). If omitted, questions containing Devanagari receive Hindi replies and other questions receive English replies. For example, `{"question":"Who is on strike?","language":"hi"}` requests a Hindi answer. Clarifications and refusals use the same `answer` field.
 
 ### Picks
 

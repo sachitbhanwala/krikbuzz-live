@@ -391,25 +391,6 @@ const askLanguages = {
     send: 'भेजें',
     error: 'माइक्रोफ़ोन की अनुमति जाँचें या सवाल टाइप करें।',
   },
-  hinglish: {
-    label: 'Hinglish',
-    locale: 'hi-IN',
-    intro: 'Hindi aur English mix karke poochho. Jawab scorecard se milega.',
-    examples: [
-      'Sabse zyada runs kisne banaye?',
-      'Kitne wickets gire?',
-      'Last over mein kitne runs bane?',
-      'Run rate kya hai?',
-      'Abhi batting kaun kar raha hai?',
-    ],
-    placeholder: 'Match ka sawaal…',
-    listening: 'Sun rahe hain…',
-    pending: 'Score dekh rahe hain…',
-    mic: 'Bolkar poochho',
-    stop: 'Sunna band karo',
-    send: 'Bhejo',
-    error: 'Mic permission check karo ya sawaal type karo.',
-  },
 }
 type AskLanguage = keyof typeof askLanguages
 const languages = Object.keys(askLanguages) as AskLanguage[]
@@ -548,7 +529,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           <button
             key={lang}
             type="button"
-            lang={lang === 'hi' ? 'hi' : 'en'}
+            lang={lang}
             aria-pressed={language === lang}
             disabled={listening || pending}
             onClick={() => {
@@ -565,7 +546,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
           </button>
         ))}
       </div>
-      <p lang={language === 'hi' ? 'hi' : 'en'}>{copy.intro}</p>
+      <p lang={language}>{copy.intro}</p>
       <div className="thread" ref={log} role="log" aria-label="Match answers">
         {thread.map((v, i) => (
           <div key={i}>
@@ -580,7 +561,7 @@ export function Ask({ online, seq }: { online: boolean; seq?: number }) {
       <span role="status" className="sr-only">
         {listening ? copy.listening : pending ? copy.pending : ''}
       </span>
-      <div className="examples" lang={language === 'hi' ? 'hi' : 'en'}>
+      <div className="examples" lang={language}>
         {copy.examples.map((q) => (
           <button key={q} onClick={() => ask(q)} disabled={listening || pending || !online}>
             {q}

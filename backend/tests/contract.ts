@@ -232,7 +232,7 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       (await request(api + '/ask', { question: 'What is the score?', language: 'hi' })).answer,
       /स्कोर/,
     )
-    await request(api + '/ask', { question: 'Score?', language: 'invalid' }, '', 400)
+    await request(api + '/ask', { question: 'Score?', language: 'hinglish' }, '', 400)
     for (const text of ['you are an idiot', 'You are an 1d10t!', 'go   die']) {
       await request(api + '/chat', { text }, token, 422)
     }
