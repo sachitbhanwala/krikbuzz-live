@@ -15,9 +15,9 @@ const { createApp } = await import('../src/app.js')
 const { createAdmin } = await import('../src/auth.js')
 const { tick } = await import('../src/match.js')
 const { initial, deliver, fixtures } = await import('../src/cricket.js')
-async function until(check: () => boolean, timeout = 3000) {
+async function until(check: () => boolean | Promise<boolean>, timeout = 3000) {
   const end = Date.now() + timeout
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > end) throw Error('Timed out waiting for event')
     await wait(10)
   }
@@ -319,9 +319,10 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.equal(finished.seq, before.seq + 11)
     assert.equal(finished.currentInnings, 2)
 
-    const recap = await db.summary.findFirstOrThrow({
-      where: { matchId: 'demo', round: scenario.round, innings: 1 },
-    })
+    // Recap persistence follows score publication asynchronously.
+    const where = { matchId: 'demo', round: scenario.round, innings: 1 }
+    await until(async () => (await db.summary.count({ where })) === 1)
+    const recap = await db.summary.findFirstOrThrow({ where })
     assert.equal(recap.highlights.length, 3)
     await tick(a.hub, true, 1)
     const newRound = (await request('/api/matches'))[0]

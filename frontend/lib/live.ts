@@ -81,6 +81,12 @@ export async function api<T>(path: string, body?: object, signal?: AbortSignal):
   }
   return res.json()
 }
+declare global {
+  interface Window {
+    initialScore?: { id: string; request: Promise<Centre | null> }
+  }
+}
+
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Please try again.')
 // Another device can add a pick. Otherwise only an over or innings ending
 // while disconnected can have changed a pending pick.
@@ -159,17 +165,35 @@ export function useMatch() {
         setCentre(cached)
       }
       if (!navigator.onLine) return offline()
+      // Open the transport while the snapshot loads. Join only once we know the cursor.
+      socket = io({
+        autoConnect: false,
+        transports: ['websocket'],
+        reconnectionDelay: 500,
+        reconnectionDelayMax: 4000,
+        forceNew: true,
+      })
+      socket.io.open()
       // On reload resume at the saved cursor. On first visit fetch only this round.
       let initial = cached
       if (!initial) {
         try {
           initial = await client.fetchQuery<Centre>({
             queryKey: ['initial-match', id],
-            queryFn: () => api<Centre>(base),
+            queryFn: async () => {
+              const early = window.initialScore
+              delete window.initialScore
+              if (early?.id === id) {
+                const score = await early.request
+                if (score?.match?.id === id) return score
+              }
+              return api<Centre>(base)
+            },
             retry: false,
           })
         } catch {
           if (alive) {
+            socket.disconnect()
             disconnected()
             retry = setTimeout(restart, 3500)
           }
@@ -188,10 +212,10 @@ export function useMatch() {
         const viewer = client.getQueryData<User>(['user'])
         return {
           matchId: id,
-          scores: 1,
+          scores: '1',
           since: last,
-          sync: 1,
-          history: viewer && client.getQueryData(['picks', id, viewer.id]) ? 1 : 0,
+          sync: '1',
+          history: viewer && client.getQueryData(['picks', id, viewer.id]) ? '1' : '0',
           // Locally inferred lines may also receive a late Gemini refinement.
           pending: balls.find((b) => !b.ai)?.seq ?? balls.at(-8)?.seq ?? balls[0]?.seq ?? 0,
           ...(chat && { chatSince: chat.at(-1)?.id ?? 0 }),
@@ -203,13 +227,8 @@ export function useMatch() {
         if (state?.data === undefined && state?.fetchStatus !== 'fetching') return
         client.setQueryData<Message[]>(['messages', id], (prev) => mergeMessages(prev, incoming))
       }
-      socket = io({
-        transports: ['websocket'],
-        query: resumeQuery(),
-        reconnectionDelay: 500,
-        reconnectionDelayMax: 4000,
-        forceNew: true,
-      })
+      socket.auth = resumeQuery()
+      socket.connect()
       socket.on('scores', (updates: Ticker[]) => {
         if (!alive) return
         setScores((prev) => {
@@ -231,7 +250,7 @@ export function useMatch() {
       socket.io.on('reconnect_attempt', () => {
         last = latest.current!.match.seq
         balls = latest.current!.balls
-        socket!.io.opts.query = resumeQuery()
+        socket!.auth = resumeQuery()
       })
       const invalidate = (name: string) => void client.invalidateQueries({ queryKey: [name, id] })
       socket.on('event', (e: Event) => {
@@ -360,6 +379,8 @@ export function useMatch() {
       if ((await Notification.requestPermission()) !== 'granted')
         throw Error('Allow notifications in your browser to get wicket alerts.')
     }
+    // A fan can enable alerts before the first live connection finishes.
+    if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register('/sw.js')
     const worker = await navigator.serviceWorker.ready
     if (alerts) {
       if (localStorage.getItem(alertKey) === 'background' && 'pushManager' in worker) {

@@ -141,13 +141,15 @@ export class Hub {
       allowRequest: (req, cb) => cb(null, allowed(req)),
     })
     this.io.on('connection', (socket) => {
-      const { matchId, since, sync, pending, chatSince, history } = socket.handshake.query
+      // New clients send the cursor after the transport opens. Support existing query clients.
+      const options = { ...socket.handshake.query, ...socket.handshake.auth }
+      const { matchId, since, sync, pending, chatSince, history } = options
       if (typeof matchId !== 'string' || !fixtureFor(matchId)) return void socket.disconnect()
       try {
         const last = cursor(since)
         const firstPending = cursor(pending)
         const chatCursor = chatSince === undefined ? undefined : cursor(chatSince)
-        if (socket.handshake.query.scores === '1') {
+        if (options.scores === '1') {
           const others = [...this.scores.values()].filter((s) => s.id !== matchId)
           socket.join(others.map((s) => 'ticker:' + s.id))
           socket.emit('scores', others)

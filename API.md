@@ -47,7 +47,7 @@ Errors use `{"error":"message"}`. Typical codes include 400 for malformed reques
 
 ## Socket transports
 
-Use a native client at `/ws?matchId=demo&since=123`. The browser UI uses Socket.IO at `/socket.io/` with the same query and WebSocket-only transport. Socket.IO emits JSON objects on the event named `event`. Native clients receive plain JSON frames.
+Use a native client at `/ws?matchId=demo&since=123`. The browser opens the WebSocket-only Socket.IO transport at `/socket.io/` while fetching the first score. It sends the match ID and cursor in the Socket.IO `auth` payload once the score arrives. Existing Socket.IO clients can still supply these fields in the query. Socket.IO emits JSON objects on the event named `event`. Native clients receive plain JSON frames.
 
 ```js
 const scheme = location.protocol === 'https:' ? 'wss' : 'ws'

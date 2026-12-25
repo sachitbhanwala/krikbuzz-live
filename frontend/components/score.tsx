@@ -273,13 +273,12 @@ export function Commentary({ balls, all, onAll }: { balls: Ball[]; all?: boolean
             <b>
               {b.over - 1}.{b.ball}
             </b>
-            <small>#{b.seq}</small>
           </div>
           <Chip b={b} />
           <div>
             <p>{b.commentary}</p>
             <small>
-              {sides[b.innings - 1].code} {b.score}/{b.wickets} {b.ai ? ' · AI commentary' : ''}
+              {sides[b.innings - 1].code} {b.score}/{b.wickets}
             </small>
           </div>
         </article>

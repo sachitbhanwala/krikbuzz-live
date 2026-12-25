@@ -102,6 +102,10 @@ try {
   }
   await snap('mobile2')
   assert.equal(count('demo'), 1)
+  const delivery = page.locator('.delivery').first()
+  assert.match(await delivery.locator('.deliveryId').innerText(), /^\d+\.\d$/)
+  assert.doesNotMatch(await delivery.innerText(), /AI commentary|#\d+/i)
+  assert.ok((await delivery.locator('p').innerText()).trim())
   assert.equal(await seq(), match.seq + 6, 'replay bridges the startup gap')
   assert.equal(count('me'), 0, 'guests require no authenticated profile request')
   assert.equal(count('chat'), 0, 'mobile chat history waits for the panel')

@@ -623,17 +623,14 @@ h2 svg,
 .delivery {
   display: grid;
   align-items: start;
-  grid-template-columns: 44px 34px 1fr;
+  grid-template-columns: 34px 34px 1fr;
   gap: 15px;
   border-bottom: 1px solid #202c3c;
   padding: 18px 24px;
 }
 .deliveryId {
   text-align: center;
-  line-height: 1.35;
-}
-.deliveryId small {
-  font-size: 10px;
+  line-height: 34px;
 }
 .delivery p {
   font-size: 14px;
@@ -1502,6 +1499,9 @@ footer button {
     padding: 15px 14px;
     grid-template-columns: 36px 29px 1fr;
     gap: 10px;
+  }
+  .deliveryId {
+    line-height: 29px;
   }
   .delivery p {
     font-size: 13px;

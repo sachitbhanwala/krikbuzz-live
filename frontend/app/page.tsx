@@ -129,6 +129,11 @@ function CentrePage({ select }: { select: Choose }) {
   const fan = useFan(status === 'Live', page === 'Leaderboard' || page === 'Predictions')
   const props = { fan, login: () => open('Profile'), toast, online: status === 'Live' }
   const s = centre?.match.state
+  // Let the first live connection finish before the worker downloads offline assets.
+  useEffect(() => {
+    if (status === 'Live' && 'serviceWorker' in navigator)
+      void navigator.serviceWorker.register('/sw.js').catch(() => {})
+  }, [status])
   useEffect(() => {
     if (notice) {
       const timer = setTimeout(() => toast(''), 3400)
@@ -453,7 +458,6 @@ function CentrePage({ select }: { select: Choose }) {
 export default function Page() {
   const [fixture, setFixture] = useState<Fixture | null>(null)
   useEffect(() => {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
     const read = () =>
       setFixture(fixtureFor(new URLSearchParams(location.search).get('match')) ?? fixtures[0])
     read()
