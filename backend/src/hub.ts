@@ -266,6 +266,9 @@ export class Hub {
     await Promise.all([this.pub.connect(), this.sub.connect()])
     await this.sub.subscribe(channel)
   }
+  currentScore(id: string) {
+    return this.scores.get(id)
+  }
   // Share the same ordered totals as the fixture strip while the UI starts.
   preview(id: string, send: (score: Score) => void) {
     const listeners = this.previews.get(id) ?? new Set()

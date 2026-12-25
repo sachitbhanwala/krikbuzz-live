@@ -17,6 +17,8 @@ import * as match from './match.js'
 
 const assets = new URL('../../frontend/out/', import.meta.url)
 const hashes = new URL('script-hashes.json', assets)
+const indexPath = new URL('index.html', assets)
+const index = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null
 // In Compose, Nginx owns the frontend and API containers have no static assets.
 const scripts = existsSync(hashes)
   ? z.array(z.string()).parse(JSON.parse(readFileSync(hashes, 'utf8')))
@@ -205,6 +207,24 @@ export async function createApp(automatic = true) {
   app.use('/api', () => {
     throw new HttpError(404, 'Match or endpoint not found.')
   })
+  // Send the public totals with a fresh navigation. The service worker fetches
+  // a static shell for offline use, never a particular fixture's snapshot.
+  if (index) {
+    app.get('/', (req, res, next) => {
+      if (req.get('Sec-Fetch-Mode') !== 'navigate') return next()
+      const score = hub.currentScore(fixtureFor(req.query.match)?.id ?? 'demo')
+      if (!score) return next()
+      const data = encodeURIComponent(JSON.stringify(score))
+      res
+        .set('Cache-Control', 'no-store')
+        .send(
+          index.replace(
+            '<script id="score-bootstrap"',
+            `<script id="score-bootstrap" data-score="${data}"`,
+          ),
+        )
+    })
+  }
   app.use(express.static(fileURLToPath(assets)))
   app.use(errors)
   const cleanup = setInterval(() => {

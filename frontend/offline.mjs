@@ -10,6 +10,11 @@ for (const path of readdirSync('out', { recursive: true }).filter((f) => f.endsW
     const bootstrap = html.match(/<script id="score-bootstrap">[\s\S]*?<\/script>/)?.[0]
     if (!bootstrap) throw Error('Missing score bootstrap')
     html = html.replace(bootstrap, '').replace('<link ', () => bootstrap + '<link ')
+    // Avoid a second round trip before the first score can paint.
+    html = html.replace(
+      /<link rel="stylesheet" href="(\/_next\/static\/css\/[\w.-]+\.css)"[^>]*>/g,
+      (_, href) => '<style>' + readFileSync('out' + href, 'utf8') + '</style>',
+    )
     writeFileSync('out/' + path, html)
   }
   for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {

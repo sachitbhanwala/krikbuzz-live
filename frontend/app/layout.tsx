@@ -15,7 +15,9 @@ const loadScore = `(() => {
   const path = '/api/matches/' + id
   if (window.EventSource) {
     const stream = new EventSource(path + '/preview')
+    let observer
     const stop = () => {
+      observer?.disconnect()
       stream.close()
       clearTimeout(timer)
       document.getElementById('live-preview')?.replaceChildren()
@@ -24,18 +26,25 @@ const loadScore = `(() => {
     const timer = setTimeout(stop, 10000)
     window.scorePreview = { id, stop, seq: -1 }
     stream.onerror = stop
-    stream.onmessage = event => {
-      const score = JSON.parse(event.data)
+    const render = (score, live) => {
       const preview = window.scorePreview
-      if (!preview || score.id !== id || score.seq <= preview.seq) return
+      if (!preview || score.id !== id || score.seq < preview.seq) return
       const box = document.getElementById('live-preview')
       if (!box) {
-        document.addEventListener('DOMContentLoaded', () => stream.onmessage?.(event), {once: true})
+        observer?.disconnect()
+        observer = new MutationObserver(() => {
+          if (document.getElementById('live-preview')) {
+            observer.disconnect()
+            render(score, live)
+          }
+        })
+        observer.observe(document, {childList:true, subtree:true})
         return
       }
+      observer?.disconnect()
       preview.seq = score.seq
       const label = document.createElement('strong')
-      label.textContent = '● LIVE'
+      label.textContent = live ? '● LIVE' : 'SCORE'
       const lines = teams[id].map((code, i) => {
         const card = i ? score.second : score.first
         const line = document.createElement('span')
@@ -45,6 +54,9 @@ const loadScore = `(() => {
       })
       box.replaceChildren(label, ...lines)
     }
+    stream.onmessage = event => render(JSON.parse(event.data), true)
+    const initial = document.currentScript?.dataset.score
+    if (initial) render(JSON.parse(decodeURIComponent(initial)), false)
   }
   try {
     const key = 'krikbuzz.score.v1' + (id === 'demo' ? '' : '.' + id)
