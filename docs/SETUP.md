@@ -1,4 +1,4 @@
-[Home](../README.md) · [API](API.md) · [Architecture](ARCHITECTURE.md)
+[Home](../README.md) · [API](API.md) · [Architecture](../ARCHITECTURE.md)
 
 # Setup and testing
 
@@ -51,11 +51,8 @@ Open [the match centre](http://localhost:4080). Use `npm run dev` to watch backe
 | Fixture | Match ID | Local page |
 | --- | --- | --- |
 | India vs Australia | `demo` | [Mumbai](http://localhost:4080/) |
-| England vs New Zealand | `eng-nz` | [London](http://localhost:4080/?match=eng-nz) |
-| Pakistan vs South Africa | `pak-sa` | [Lahore](http://localhost:4080/?match=pak-sa) |
-| Sri Lanka vs Bangladesh | `sl-ban` | [Colombo](http://localhost:4080/?match=sl-ban) |
 
-All fixtures loop independently. Each keeps its delivery sequence across rounds. A fan can use one account across all fixtures.
+Only `demo` runs. The sequence continues across rounds. Older match links open the demo.
 
 **Fan access.** Choose **Sign in → Create account** and enter a display name, unused email and password of 8–72 bytes. Sign in to submit predictions, post chat messages and subscribe to background alerts. The app has no default login.
 
@@ -67,13 +64,13 @@ Configure `GEMINI_API_KEY` on the server and choose an available `GEMINI_MODEL`.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| `GEMINI_COMMENTARY` | `cached` | A local decoder uses the ball data and validated phrasing choices. The four fixtures share one set of choices for 24 hours. |
+| `GEMINI_COMMENTARY` | `cached` | A local decoder uses the ball data and validated phrasing choices. The demo reuses these choices for 24 hours. |
 | `GEMINI_REQUESTS_PER_MINUTE` | `4` | Rolling limit across replicas sharing a database |
 | `GEMINI_REQUESTS_PER_DAY` | `15` | Rolling 24-hour limit including questions, moderation, refreshes and failed requests |
 
 Set limits below the provider quota for your project. Setting either limit to zero disables new provider calls. The app keeps the last valid commentary choices and can generate lines locally without them. Automatic refreshes allow two attempts per rolling day.
 
-For individual calls, set `GEMINI_COMMENTARY=delivery`. The server publishes the initial ball before requesting a replacement line. It reserves capacity for questions and moderation, so individual requests can cover only a subset of deliveries. See [how the app validates generated content](ARCHITECTURE.md#how-ai-stays-grounded).
+For individual calls, set `GEMINI_COMMENTARY=delivery`. The server publishes the initial ball before requesting a replacement line. It reserves capacity for questions and moderation, so individual requests can cover only a subset of deliveries. See [how the app validates generated content](../ARCHITECTURE.md#how-ai-stays-grounded).
 
 Common questions resolve locally. Unfamiliar questions and chat messages may be sent to Gemini, so avoid entering personal information. If the provider is unavailable or the budget is exhausted, the local filter can miss contextual abuse. Unsupported questions receive a refusal.
 
@@ -81,7 +78,7 @@ Common questions resolve locally. Unfamiliar questions and chat messages may be 
 
 Generate a Web Push key pair locally using `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` consistently on all replicas. The subject should be a contact URL or a `mailto:` address. Keep the private key on the server.
 
-Sign in over HTTPS or localhost, select a match, open the bell and grant notification permission. Opt in separately for each fixture. Disabling one fixture preserves the others on the device. Without VAPID, alerts work only while the tab is connected.
+Sign in over HTTPS or localhost, open the bell and grant notification permission. Without VAPID, alerts work only while the tab is connected.
 
 ## Verification
 
@@ -108,11 +105,11 @@ Run this read-only check against one origin serving the current release candidat
 TARGET=http://127.0.0.1:4080 npm run smoke
 ```
 
-The [smoke test](../backend/tests/smoke.ts) checks database health and the four live fixture IDs. For each fixture it reads two consecutive [preview scores](API.md#startup-preview), connects to the WebSocket from the first cursor, verifies that the missed ball arrives before `ready`, then waits for a live ball. It compares runs, wickets and legal balls with the second preview and checks the ordered delivery facts against REST history. Additional stored balls after the measured window are allowed.
+The [smoke test](../backend/tests/smoke.ts) checks database health and that only `demo` is listed. It reads two consecutive [preview scores](API.md#startup-preview), connects to the WebSocket from the first cursor, verifies that the missed ball arrives before `ready`, then waits for a live ball. It compares runs, wickets and legal balls with the second preview and checks the ordered delivery facts against REST history. Additional stored balls after the measured window are allowed.
 
 If the preview times out, check that the proxy forwards `text/event-stream` without buffering. If replay fails, compare the fixture ID and last applied sequence across the browser, socket and `/balls?since=` response. The check fails on a measured interval over three seconds. Use the separate load test below for client latency.
 
-### Local results on 25 December 2026
+### Historical four-match results on 25 December 2026
 
 Tested the production build of [development at e9d4a3c](https://github.com/sachitbhanwala/krikbuzz-live/commit/e9d4a3ced1220b14d7e2c448fc25a2e4ad1346f6) with the new smoke check on macOS, Node 22.12.0 and PostgreSQL 15.14. Two empty test databases applied all five migrations. One Node process served the smoke and load tests over loopback with local commentary, without Redis or external AI calls.
 

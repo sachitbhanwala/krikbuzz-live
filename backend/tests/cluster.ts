@@ -44,7 +44,10 @@ try {
   const starts: { id: string; name: string; seq: number }[] = await (
     await fetch(target[0] + '/api/matches')
   ).json()
-  assert.equal(starts.length, 4)
+  assert.deepEqual(
+    starts.map((match) => match.id),
+    ['demo'],
+  )
   const test = spawn(process.execPath, ['--import', 'tsx', 'backend/tests/load.ts'], {
     env: { ...process.env, TARGET: target.join(','), CLIENTS: '50', BALLS: '6', REQUIRE_CLUSTER: '1' },
     stdio: 'inherit',
@@ -55,8 +58,7 @@ try {
     const { balls }: { balls: { createdAt: string; seq: number }[] } = await (
       await fetch(target[1] + '/api/matches/' + id + '/balls?since=' + seq)
     ).json()
-    // A fixture can be partway through its own interval when the demo probe finishes.
-    assert.ok(balls.length >= (id === 'demo' ? 6 : 5), name + ' should advance at demo speed')
+    assert.ok(balls.length >= 6, name + ' should advance at demo speed')
     const gaps = balls.slice(1).map((ball, i) => {
       assert.equal(ball.seq, balls[i].seq + 1, name + ' sequence')
       return Date.parse(ball.createdAt) - Date.parse(balls[i].createdAt)

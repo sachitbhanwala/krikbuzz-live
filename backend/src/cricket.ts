@@ -158,12 +158,14 @@ function fixture(id: string, home: keyof typeof teams, away: keyof typeof teams,
     ],
   }
 }
-export const fixtures = [
+export const catalogue = [
   fixture('demo', 'IND', 'AUS', 'Wankhede Stadium, Mumbai'),
   fixture('eng-nz', 'ENG', 'NZ', 'Lord’s, London'),
   fixture('pak-sa', 'PAK', 'SA', 'Gaddafi Stadium, Lahore'),
   fixture('sl-ban', 'SL', 'BAN', 'R. Premadasa Stadium, Colombo'),
 ]
+// Only these fixtures are scheduled, listed and accepted by the API and hub.
+export const fixtures = [catalogue[0]]
 export type Fixture = (typeof fixtures)[number]
 export const fixtureFor = (id: unknown) => fixtures.find((f) => f.id === id)
 export type Outcome = 0 | 1 | 2 | 3 | 4 | 6 | 'W' | 'Wd' | 'Nb' | 'B' | 'Lb'
@@ -246,7 +248,7 @@ export function compactScore({ id, seq, state }: { id: string; seq: number; stat
 function advance(state: State) {
   if (!state.current.finished) return state
   // Pre-catalogue demo snapshots have no fixtureId.
-  const fixture = fixtureFor(state.fixtureId ?? 'demo')
+  const fixture = catalogue.find((f) => f.id === (state.fixtureId ?? 'demo'))
   if (!fixture) throw Error('Unknown fixture')
   if (state.first) return initial(state.round + 1, fixture)
   return { ...state, innings: 2, first: state.current, current: newCard(1, fixture) }

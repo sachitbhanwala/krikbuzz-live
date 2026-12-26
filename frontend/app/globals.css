@@ -191,8 +191,7 @@ nav button[aria-current]:after {
 .btn.outlineBtn:hover,
 .btn.iconBtn:hover,
 .filter select:hover,
-.examples button:hover,
-.fixture:hover {
+.examples button:hover {
   background: #1f2f44;
 }
 .actions {
@@ -532,8 +531,7 @@ small,
 td small,
 .delivery small,
 .pick small,
-.account small,
-.fixture small {
+.account small {
   display: block;
   margin-top: 3px;
 }
@@ -937,139 +935,6 @@ h2 svg,
   border: 1px solid #404361;
   border-radius: 9px;
   color: #d5d4f1;
-}
-.scoreStrip {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(179px, 1fr);
-  gap: 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  scroll-snap-type: x proximity;
-  margin: -6px 0 18px;
-}
-.scoreStrip::-webkit-scrollbar {
-  display: none;
-}
-.matchList {
-  display: grid;
-  gap: 10px;
-  margin-top: 16px;
-}
-.fixture {
-  min-width: 0;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-  text-align: left;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  color: var(--text);
-  background: var(--panel);
-  scroll-snap-align: start;
-}
-.fixture:focus-visible {
-  outline-offset: -3px;
-}
-.fixture[aria-current] {
-  background: linear-gradient(105deg, #10302c, #10232a);
-  border-color: #349571;
-}
-.fixture > svg {
-  flex: none;
-  color: #788aa2;
-}
-.fixture[aria-current] > svg,
-.fixture[aria-current] b {
-  color: var(--mint);
-}
-.fixtureTeams {
-  flex: 1;
-  display: grid;
-  gap: 6px;
-}
-.fixtureTeam {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.35;
-}
-.fixtureTeam b {
-  font-weight: 650;
-}
-.fixtureTeam img {
-  width: 22px;
-  height: 16px;
-  border-radius: 3px;
-  object-fit: cover;
-  box-shadow: 0 0 0 1px #ffffff18;
-}
-.miniScore {
-  margin-left: auto;
-  white-space: nowrap;
-  font-weight: 650;
-}
-.miniScore small {
-  display: inline-block;
-  margin: 0;
-  text-align: right;
-  min-width: 36px;
-  font-size: 11px;
-}
-.fixtureVenue {
-  font-size: 11px;
-}
-@media (max-width: 900px) {
-  .scoreStrip {
-    gap: 8px;
-    margin: -3px 0 12px;
-    grid-auto-columns: minmax(156px, 1fr);
-  }
-  .scoreStrip .fixture {
-    padding: 10px 12px;
-  }
-  .scoreStrip .fixture > svg {
-    display: none;
-  }
-  .scoreStrip .fixtureTeam {
-    font-size: 12px;
-    gap: 6px;
-  }
-  .scoreStrip .fixtureTeam img {
-    width: 19px;
-    height: 14px;
-  }
-  .scoreStrip .miniScore small {
-    font-size: 10px;
-    min-width: 29px;
-  }
-}
-@media (max-width: 620px) {
-  .scoreStrip {
-    grid-auto-columns: 158px;
-    margin-right: -14px;
-    padding-right: 14px;
-  }
-  .matchList .fixture {
-    gap: 6px;
-    padding: 10px;
-  }
-  .matchList .fixtureTeam {
-    font-size: 12px;
-    gap: 6px;
-  }
-  .matchList .fixture > svg {
-    display: none;
-  }
-}
-@media (max-width: 365px) {
-  .scoreStrip {
-    margin-right: -10px;
-    padding-right: 10px;
-  }
 }
 .toast,
 .warning {

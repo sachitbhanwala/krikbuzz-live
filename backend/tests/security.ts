@@ -118,11 +118,8 @@ test('account and device protection', { timeout: 20000 }, async (t) => {
     assert.equal(await register(''), 204)
     assert.equal(await register('', other.token), 409)
     const otherMatch = 'matches/pak-sa/alerts'
-    assert.equal((await post(otherMatch, { endpoint, keys }, bearer(next.token))).status, 204)
+    assert.equal((await post(otherMatch, { endpoint, keys }, bearer(next.token))).status, 404)
     const device = () => db.pushSubscription.findUniqueOrThrow({ where: { endpoint } })
-    assert.deepEqual((await device()).matchIds, ['demo', 'pak-sa'])
-    const removed = await post(otherMatch + '/remove', { endpoint, keys })
-    assert.deepEqual(await removed.json(), { remaining: 1 })
     assert.deepEqual((await device()).matchIds, ['demo'])
     await post(path + '/remove', { endpoint, keys: { ...keys, p256dh: generateVAPIDKeys().publicKey } })
     assert.equal(await count(), 1)
