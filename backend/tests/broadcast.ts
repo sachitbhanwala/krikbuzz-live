@@ -84,7 +84,7 @@ test('a provider cooldown keeps questions, chat and commentary local until it ex
 })
 
 test(
-  'one shared Gemini composition covers four feeds and survives a restart',
+  'one shared Gemini composition covers the live feed and survives a restart',
   { timeout: 20000 },
   async (t) => {
     const app = await createApp(false)
@@ -103,10 +103,10 @@ test(
         candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }],
       })
     })
-    // Hold the model until all four committed deliveries have already reached the hub.
+    // Hold the model until the committed delivery has already reached the hub.
     const publish = t.mock.method(app.hub, 'publish')
     const rows = await Promise.all(fixtures.map((f) => tick(app.hub, true, 4, f.id)))
-    assert.equal(publish.mock.calls.filter((c) => c.arguments[0].type === 'ball').length, 4)
+    assert.equal(publish.mock.calls.filter((c) => c.arguments[0].type === 'ball').length, rows.length)
     for (const row of rows)
       assert.ok(row && row.ai && row.commentarySource === 'neural' && row.commentary)
     const otherWorker = new Broadcast()
@@ -116,7 +116,8 @@ test(
     assert.equal(model.mock.callCount(), 1)
     for (
       let i = 0;
-      i < 100 && publish.mock.calls.filter((c) => c.arguments[0].type === 'commentary').length < 4;
+      i < 100 &&
+      publish.mock.calls.filter((c) => c.arguments[0].type === 'commentary').length < rows.length;
       i++
     )
       await wait(10)

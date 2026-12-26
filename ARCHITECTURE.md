@@ -1,8 +1,8 @@
-[Home](../README.md) · [Setup](SETUP.md) · [API](API.md)
+[Home](README.md) · [Setup](docs/SETUP.md) · [API](docs/API.md)
 
 # How the match centre works
 
-The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. Each fixture advances independently even when there are no viewers.
+The durable record is a PostgreSQL sequence per match. Both the browser and native clients use the same cursor. India vs Australia (`demo`) advances even when there are no viewers.
 
 ```mermaid
 flowchart TD
@@ -35,10 +35,10 @@ The browser connects via WebSocket-only Socket.IO. Native WebSockets use a separ
 | Prediction | Unique match, round, innings, over and user | Bucket, actual runs, awarded points or void state |
 | ChatMessage | References user and match, indexed by user/time and match/ID | Durable moderated text and quota window |
 | Summary | Unique match, round and innings | Three validated highlights |
-| AiBudget | One seeded row shared by all fixtures and replicas | Request and refresh times, cooldown, validated phrase indices and last successful refresh |
+| AiBudget | One seeded row shared by both replicas | Request and refresh times, cooldown, validated phrase indices and last successful refresh |
 | PushSubscription | Unique HTTPS endpoint, user foreign key for new and claimed devices | Selected match IDs and device encryption parameters. These are private and never part of the public API. |
 
-The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The fixture list in `backend/src/cricket.ts` defines IDs, players, venues and bowling rotations. Startup creates missing fixtures without resetting live rounds. All match routes and both transports validate the ID against this list. Peers, replay cursors and ranking versions belong to a single fixture. An optional Socket.IO room per fixture carries only the public totals for the other score cards. The browser keys stored snapshots and in-memory predictions, chat, rankings and answers by match.
+The projection avoids re-aggregating an entire innings on each request. The delivery log and projection update in the same transaction. The fixture list in `backend/src/cricket.ts` defines IDs, players, venues and bowling rotations. Startup creates missing fixtures without resetting live rounds. All match routes and both transports validate the ID against this list. Peers, replay cursors and ranking versions belong to a single fixture. Only `demo` is active. Retired rows remain in PostgreSQL and receive no scheduled deliveries. The browser keys stored snapshots and in-memory predictions, chat, rankings and answers by match.
 
 ## From a tick to a fan
 
@@ -88,11 +88,17 @@ In delivery mode, the request contains the ball and phrases specific to its outc
 
 For cached commentary, Gemini pairs approved openings with endings for each of the eleven delivery outcomes. The server rejects the whole set if any outcome is missing, repeated choices occur or an index is out of range. The decoder limits its choices to the three pairs for the current outcome when this set is available. This limits variety but keeps wickets, boundaries and extras tied to the scorecard. Innings recaps always include the total plus two verified statistics chosen from the same saved preferences.
 
-One process reserves a refresh under a PostgreSQL row lock, then releases the lock before calling Gemini. The other fixtures share the pending result. Replicas load the validated choices from PostgreSQL and render from memory. The set is renewed after 24 hours. During a refresh the last valid set stays in use. On a cold start the locally generated line can receive a later commentary patch.
+One process reserves a refresh under a PostgreSQL row lock, then releases the lock before calling Gemini. Replicas load the validated choices from PostgreSQL and render from memory. The set is renewed after 24 hours. During a refresh the last valid set stays in use. On a cold start the locally generated line can receive a later commentary patch.
 
 All Gemini attempts count toward rolling minute and 24-hour limits, including failures. The same lock protects those windows across processes and restarts. When a refresh is due, the app reserves capacity for it ahead of fan requests. It allows at most two refresh attempts per rolling day and shares provider cooldowns across replicas. Limits apply to this database only.
 
 Chat moderation checks normalized text for direct threats, targeted insults and profanity before asking Gemini for a second opinion. Either check can block a message with HTTP 422 before storage or broadcast. The local rules continue during provider outages and quota exhaustion, with lower coverage for contextual abuse. Model results cannot mutate runs, wickets, ranks or roles.
+
+## Trade-offs
+
+- **Replay and storage.** PostgreSQL keeps an ordered delivery history so disconnected clients can recover missed balls. Storage grows even without viewers. A tiered archive would need to preserve the same sequence-based replay contract.
+- **Delivery and latency.** Redis distributes events across instances quickly. A lost publication requires a database check. Spreading simultaneous native writes over 35 ms adds a small scheduling delay to reduce traffic bursts.
+- **AI and reliability.** Constrained commentary and cached model choices keep external inference off the live path. This limits phrasing variety. Local chat checks cover fewer contextual cases than the model.
 
 ## What breaks first at 100,000 fans
 

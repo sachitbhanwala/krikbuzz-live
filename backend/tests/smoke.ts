@@ -5,7 +5,7 @@ import type { compactScore, Delivery } from '../src/cricket.js'
 type Preview = ReturnType<typeof compactScore>
 type Ball = Delivery & { matchId: string; seq: number; createdAt: string }
 const origin = new URL(process.env.TARGET ?? 'http://127.0.0.1:4080')
-const fixtures = ['demo', 'eng-nz', 'pak-sa', 'sl-ban']
+const fixtures = ['demo']
 
 async function get(path: string) {
   const response = await fetch(new URL(path, origin), {
@@ -120,7 +120,7 @@ async function checkFixture(id: string, listed: number) {
 
 assert.deepEqual(await (await get('/api/health')).json(), { status: 'ok' })
 const matches: { id: string; status: string; seq: number }[] = await (await get('/api/matches')).json()
-assert.deepEqual(matches.map((m) => m.id).sort(), fixtures, 'Expected the four demo fixtures')
+assert.deepEqual(matches.map((m) => m.id).sort(), fixtures, 'Expected only the demo fixture')
 await Promise.all(
   matches.map(async ({ id, status, seq }) => {
     assert.equal(status, 'live', id)
@@ -128,4 +128,4 @@ await Promise.all(
     await checkFixture(id, seq)
   }),
 )
-console.log('Health, four live previews, WebSocket handoff and matching REST replay passed.')
+console.log('Health, demo preview, WebSocket handoff and matching REST replay passed.')

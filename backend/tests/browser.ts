@@ -149,7 +149,7 @@ try {
   assert.equal(count('me'), 0, 'guests require no authenticated profile request')
   assert.equal(count('chat'), 0, 'mobile chat history waits for the panel')
   assert.equal(count('leaderboard'), 0)
-  // The first link must bypass the header and the entire fixture strip.
+  // The first link must bypass the header and the navigation.
   const focused = async (target: ReturnType<typeof button>) =>
     assert.ok(await target.evaluate((element) => element === document.activeElement), target.toString())
   const matchTabs = page.getByRole('tablist', { name: 'Match views' })
@@ -158,8 +158,6 @@ try {
   await focused(page.getByRole('link', { name: 'Skip to scoreboard' }))
   await page.keyboard.press('Enter')
   await focused(page.getByRole('region', { name: 'Live scoreboard' }))
-  await page.keyboard.press('Tab')
-  await focused(button('All matches'))
   await page.keyboard.press('Tab')
   await focused(view('Overview'))
   await context.grantPermissions(['notifications'], { origin })
@@ -418,7 +416,6 @@ try {
   for (const target of [
     button('Profile'),
     button('Wicket alerts'),
-    button('All matches'),
     view('Stats'),
     ...(await page.locator('nav.bottom button').all()),
   ]) {
@@ -500,61 +497,12 @@ try {
   await page.setViewportSize({ width: 1366, height: 950 })
   await wait(500)
   await snap('desktop2')
-  assert.equal(await page.locator('.scoreStrip button').count(), 4)
-  await button('Live matches').first().click()
-  await page.locator('.matchList').getByRole('button', { name: 'England vs New Zealand' }).click()
-  await page.locator('.teamname').getByText('England').waitFor()
-  await page.locator('.live:not(.paused)').waitFor()
-  assert.ok(page.url().endsWith('?match=eng-nz'))
-  await button('Profile').waitFor()
-  await snap('england')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await button('All matches').click()
-  await snap('picker')
-  await page.locator('.matchList').getByRole('button', { name: 'Pakistan vs South Africa' }).click()
-  await page.locator('.teamname').getByText('South Africa').waitFor()
-  await page.locator('.live:not(.paused)').waitFor()
-  const pakistan = await db.match.findUniqueOrThrow({ where: { id: 'pak-sa' } })
-  await tick(app.hub, true, 4, 'pak-sa')
-  await page.waitForFunction(
-    (seq) => JSON.parse(localStorage.getItem('krikbuzz.score.v1.pak-sa')!).match.seq === seq,
-    pakistan.seq + 1,
-  )
-  assert.equal(await seq(), before + 4)
-  await snap('pakistan')
-  await button('Ranks').click()
-  await page.locator('.ranks table, .ranks .empty').filter({ hasNotText: 'Loading' }).first().waitFor()
-  const rankRequests = count('leaderboard')
-  await tick(app.hub, true, 2, 'sl-ban')
-  await wait(250)
-  assert.equal(count('leaderboard'), rankRequests, 'other matches cannot invalidate this table')
-  await button('Chat').click()
-  await wait(200)
-  assert.equal(await page.getByText(text, { exact: true }).count(), 0)
-  await button('Sri Lanka vs Bangladesh').click()
-  await page.locator('.teamname').getByText('Bangladesh').waitFor()
-  await page.locator('.live:not(.paused)').waitFor()
-  await page.setViewportSize({ width: 320, height: 640 })
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await page.goBack()
-  await page.locator('.teamname').getByText('Pakistan').waitFor()
-  await page.locator('.live:not(.paused)').waitFor()
-  assert.equal(count('pak-sa'), 1)
-  await button('Ranks').click()
-  await wait(300)
-  assert.equal(count('leaderboard'), rankRequests, 'switching back reuses unchanged standings')
-  await context.setOffline(true)
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.locator('.live.paused').waitFor()
-  await page.locator('.teamname').getByText('South Africa').waitFor()
-  await context.setOffline(false)
-  await page.locator('.live:not(.paused)').waitFor()
-  await button('India vs Australia').click()
+  assert.equal(await page.locator('.scoreStrip, .matchList').count(), 0)
+  await page.goto(origin + '/?match=eng-nz')
   await page.locator('.teamname').getByText('India').waitFor()
   await page.locator('.live:not(.paused)').waitFor()
-  assert.equal(count('demo'), 1)
-  assert.equal(count('matches'), 0, 'ticker uses the existing socket')
-  console.log('Verified match selection, deep links, browser history, offline scores and isolated chat.')
+  assert.equal(new URL(page.url()).searchParams.has('match'), false)
+  assert.equal(count('eng-nz'), 0)
   assert.deepEqual(errors, [])
   console.log(
     'Browser flows passed including signup, login, logout, picks, chat, moderation, Q&A, tabs, offline reload, four-ball recovery.',

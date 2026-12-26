@@ -45,15 +45,7 @@ function Team({
     </div>
   )
 }
-export function Hero({
-  centre,
-  status,
-  showMatches,
-}: {
-  centre: Centre
-  status: string
-  showMatches: () => void
-}) {
+export function Hero({ centre, status }: { centre: Centre; status: string }) {
   const {
     sides: [home, away],
     venue,
@@ -90,9 +82,7 @@ export function Hero({
           <MapPin size={14} />
           {venue}
         </span>
-        <button className="shortVenue" aria-haspopup="dialog" onClick={showMatches}>
-          All matches <ChevronDown size={13} />
-        </button>
+        <span className="shortVenue">Mumbai</span>
       </div>
       <div className="teamLine">
         <Team {...home} card={s.first ?? c} active={s.innings === 1 && !c.finished} />

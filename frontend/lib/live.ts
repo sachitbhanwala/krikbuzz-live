@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { compactScore, fixtures, points, type Delivery, type State } from '../../backend/src/cricket'
+import { fixtures, points, type Delivery, type State } from '../../backend/src/cricket'
 
 export type WindowPick = { round: number; innings: number; over: number }
 export type Prediction = WindowPick & {
@@ -51,7 +51,6 @@ export function useFixture() {
   const fixture = useContext(FixtureContext)
   return { ...fixture, base: '/api/matches/' + fixture.id }
 }
-export type Ticker = ReturnType<typeof compactScore>
 const storageKey = (id: string) => 'krikbuzz.score.v1' + (id === 'demo' ? '' : '.' + id)
 export class ApiError extends Error {
   constructor(
@@ -117,7 +116,6 @@ function stored(id: string): Centre | null {
 export function useMatch() {
   const { id, base, sides } = useFixture()
   const alertKey = id === 'demo' ? 'alerts' : 'alerts.' + id
-  const [scores, setScores] = useState<Record<string, Ticker>>({})
   const [centre, setCentre] = useState<Centre | null>(null)
   const [status, setStatus] = useState<'Connecting' | 'Live' | 'Reconnecting' | 'Offline'>('Connecting')
   const [attempt, setAttempt] = useState(0)
@@ -219,7 +217,6 @@ export function useMatch() {
         const viewer = client.getQueryData<User>(['user'])
         return {
           matchId: id,
-          scores: '1',
           since: last,
           sync: '1',
           history: viewer && client.getQueryData(['picks', id, viewer.id]) ? '1' : '0',
@@ -236,15 +233,6 @@ export function useMatch() {
       }
       socket.auth = resumeQuery()
       socket.connect()
-      socket.on('scores', (updates: Ticker[]) => {
-        if (!alive) return
-        setScores((prev) => {
-          const next = { ...prev }
-          for (const item of updates)
-            if (!prev[item.id] || item.seq >= prev[item.id].seq) next[item.id] = item
-          return next
-        })
-      })
       socket.on('connect', () => {
         lastAt = Date.now()
       })
@@ -426,8 +414,7 @@ export function useMatch() {
     setAlerts(true)
     return 'Alerts enabled while connected'
   }
-  const strip = status === 'Live' && centre ? { ...scores, [id]: compactScore(centre.match) } : {}
-  return { centre, scores: strip, status, retry: () => setAttempt((v) => v + 1), alerts, toggle }
+  return { centre, status, retry: () => setAttempt((v) => v + 1), alerts, toggle }
 }
 export function useFan(live: boolean, showRanks: boolean) {
   const { id, base } = useFixture()

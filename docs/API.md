@@ -1,8 +1,8 @@
-[Home](../README.md) · [Setup](SETUP.md) · [Architecture](ARCHITECTURE.md)
+[Home](../README.md) · [Setup](SETUP.md) · [Architecture](../ARCHITECTURE.md)
 
 # HTTP and WebSocket reference
 
-All paths share one origin. Send JSON and `Content-Type: application/json` on POSTs. Protected routes accept `Authorization: Bearer <token>` or the same-origin HttpOnly session cookie. Use `GET /api/matches` to discover the live fixtures. Replace `:id` with `demo`, `eng-nz`, `pak-sa` or `sl-ban`. The original `demo` remains first. Unknown match IDs return 404. Each delivery cursor belongs to a single match.
+All paths share one origin. Send JSON and `Content-Type: application/json` on POSTs. Protected routes accept `Authorization: Bearer <token>` or the same-origin HttpOnly session cookie. Use `GET /api/matches` to discover the sole live fixture, India vs Australia. Replace `:id` with `demo`. Unknown match IDs return 404. Each delivery cursor belongs to a single match.
 
 ## HTTP
 
@@ -74,7 +74,7 @@ socket.onmessage = ({ data }) => {
 
 Run the example in the browser console on the match centre origin. It starts at the current snapshot to avoid replaying historical rounds. On reconnect, supply the last **applied** sequence. The preview only displays totals and never advances the replay cursor.
 
-Each connection receives the selected fixture's events. The browser requests `scores=1` on the same socket to receive a separate `scores` event with compact public totals for the other fixtures, initially as a list and subsequently as individual updates in one-element arrays. The open fixture's total comes from its normal feed. The native WebSocket contract is unchanged.
+The browser receives the demo feed over one socket. No additional score ticker is needed.
 
 The web app also opts into Socket.IO recovery with `sync=1`. It sends the earliest unresolved legacy ball or the start of its last eight cached balls as `pending`, the last chat ID as `chatSince` after loading chat, and `history=1` when it has cached picks. The first `ready.sync` on that connection includes the latest recap, updated lines, up to 60 newer messages and a ranking version. The verified session cookie identifies the viewer. Only that socket receives the viewer ID and, when requested, the latest pick ID. Regular HTTP authorization still applies to profile and prediction data.
 
