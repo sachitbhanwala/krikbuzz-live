@@ -233,7 +233,13 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       /स्कोर/,
     )
     await request(api + '/ask', { question: 'Score?', language: 'hinglish' }, '', 400)
-    for (const text of ['you are an idiot', 'You are an 1d10t!', 'go   die']) {
+    for (const text of [
+      'you are an idiot',
+      'You are an 1d10t!',
+      'go   die',
+      'I will hurt you',
+      'तू बेवकूफ है',
+    ]) {
       await request(api + '/chat', { text }, token, 422)
     }
     assert.equal(await db.chatMessage.count({ where: { userId: users[0] } }), 0)

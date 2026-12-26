@@ -30,6 +30,26 @@ test('provider quota bounds new calls and retains local moderation', async (t) =
   assert.equal(await abusive('Great batting'), false)
   assert.equal(await abusive('Nice game'), false)
   assert.equal(await abusive('You are an idiot'), true)
+  // The minute budget is exhausted. Exercise both sides of the local decision.
+  for (const text of [
+    'I will hurt you',
+    'I’ll harm you',
+    'You should die!',
+    'You’re a piece of trash',
+    'You are worthless',
+    'तू बेवकूफ है',
+    'तुम बेवकूफ़ हो',
+  ])
+    assert.equal(await abusive(text), true, text)
+  for (const text of [
+    'That over was garbage',
+    'A dropped catch will hurt you in the chase',
+    'You are unstoppable!',
+    'What a shot!',
+    'We will attack them in the powerplay',
+    'तुम बहुत अच्छे खेलते हो',
+  ])
+    assert.equal(await abusive(text), false, text)
   assert.equal(model.mock.callCount(), 1)
 })
 
