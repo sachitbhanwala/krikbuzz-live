@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
-import { WebSocket } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import { io } from 'socket.io-client'
 const testUrl = process.env.TEST_DATABASE_URL
 if (!testUrl || !new URL(testUrl).pathname.endsWith('_test') || testUrl === process.env.DATABASE_URL)
@@ -321,16 +321,30 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
 
       // Use real transports and storage. Control one outgoing buffer so the test
       // doesn't depend on OS socket sizes or a race with the client's TCP reads.
-      let target: WebSocket | undefined
+      let stallNext = true
       let backlog = 512 * 1024 + 1
       let checks = 0
-      const original = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount')!.get!
-      t.mock.getter(WebSocket.prototype, 'bufferedAmount', function (this: WebSocket) {
-        target ??= this
-        if (this !== target) return original.call(this)
-        checks++
-        return backlog
-      })
+      // Only the socket upgraded for this test can claim the simulated backlog.
+      // Older connections continue checking their own buffers during recovery.
+      const upgrade = WebSocketServer.prototype.handleUpgrade
+      t.mock.method(
+        WebSocketServer.prototype,
+        'handleUpgrade',
+        function (this: WebSocketServer, ...[req, socket, head, done]: Parameters<typeof upgrade>) {
+          upgrade.call(this, req, socket, head, (ws, request) => {
+            if (stallNext) {
+              stallNext = false
+              Object.defineProperty(ws, 'bufferedAmount', {
+                get() {
+                  checks++
+                  return backlog
+                },
+              })
+            }
+            done(ws, request)
+          })
+        },
+      )
       const slow = listen(prior.seq, url)
       await until(() => checks >= 2)
       const fast = listen(head, url)
@@ -349,8 +363,10 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       )
       assert.equal(replay[rows.length].match.seq, head)
 
+      slow.ws.terminate()
+      await until(() => slow.ws.readyState === WebSocket.CLOSED)
       // An over-limit buffer must close even while waiting for the next page.
-      target = undefined
+      stallNext = true
       checks = 0
       backlog = 512 * 1024 + 1
       const stalled = listen(head - 1, url)
