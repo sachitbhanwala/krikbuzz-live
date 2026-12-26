@@ -16,11 +16,14 @@ concurrency:
 jobs:
   public:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     env:
       TARGET: https://krikbuzz-live-production-d758b81b.up.railway.app
       CLIENTS: '50'
-      BALLS: '10'
+      BALLS: '60'
+      REQUIRE_CLUSTER: '1'
+      DETAIL: '1'
+      TARGET_MS: '800'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -34,4 +37,11 @@ jobs:
       - name: Verify demo preview, live handoff and REST replay
         run: npm run smoke
       - name: Check demo latency and delivery to 50 subscribers
-        run: npm run load
+        run: |
+          failed=0
+          for run in 1 2 3 4 5; do
+            echo "::group::Window $run"
+            npm run load || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
