@@ -193,6 +193,7 @@ export class Hub {
       }
     })
     const alive = new WeakSet<WebSocket>()
+    let nextSlot = 0
     server.on('upgrade', (req, socket, head) => {
       try {
         const url = new URL(req.url!, 'http://localhost')
@@ -210,19 +211,39 @@ export class Hub {
             if (pending && data.toString() === pending.token) this.followups.delete(ws)
           })
           ws.on('error', () => ws.terminate())
+          // Spread large native broadcasts over eight slots instead of bursting
+          // all writes into the same downstream queue at once.
+          const slot = nextSlot++ % 8
+          let pending: { event: Event; timer: NodeJS.Timeout } | undefined
+          const write = (event: Event) => {
+            if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
+            if (ws.readyState !== WebSocket.OPEN) return
+            ws.send(frame(event))
+            if (event.type === 'ball' && event.via) this.afterLiveBall(ws, event.seq!)
+          }
+          const flush = () => {
+            if (!pending) return
+            const { event, timer } = pending
+            pending = undefined
+            clearTimeout(timer)
+            write(event)
+          }
           const peer = this.attach(
             matchId,
             since,
             (event) => {
-              if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
-              if (ws.readyState !== WebSocket.OPEN) return
-              ws.send(frame(event))
-              if (event.type === 'ball' && event.via) this.afterLiveBall(ws, event.seq!)
+              // One pending write at most. Nothing can overtake it, including
+              // an immediate standings update or a second manual delivery.
+              flush()
+              if (slot && this.raw.clients.size >= 8 && event.type === 'ball' && event.via)
+                pending = { event, timer: setTimeout(flush, slot * 5) }
+              else write(event)
             },
             () => ws.terminate(),
             () => ws.bufferedAmount,
           )
           ws.on('close', () => {
+            if (pending) clearTimeout(pending.timer)
             this.followups.delete(ws)
             this.peers.delete(peer)
           })
