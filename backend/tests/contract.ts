@@ -52,8 +52,10 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.equal(res.status, status, path + ' ' + (result.error || ''))
     return result
   }
-  function listen(since: number, base = other, matchId = 'demo') {
-    const ws = new WebSocket(base.replace('http', 'ws') + '/ws?matchId=' + matchId + '&since=' + since)
+  function listen(since: number, base = other, matchId = 'demo', autoPong = true) {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/ws?matchId=' + matchId + '&since=' + since, {
+      autoPong,
+    })
     sockets.push(ws)
     const events: any[] = []
     ws.on('message', (data) => events.push(JSON.parse(data.toString())))
@@ -404,18 +406,32 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       assert.deepEqual(fast.seqs(), [head + 1, head + 2, head + 3, head + 4])
     },
   )
-  await t.test('only live balls get a bounded series of recovery frames', async () => {
+  await t.test('live recovery stops on matching Pong and stays bounded without it', async () => {
     const { seq } = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
     const feed = listen(seq - 1, url)
-    let controls = 0
-    feed.ws.on('pong', () => controls++)
-    await until(() => feed.events.some((e) => e.type === 'ready'))
-    await wait(250)
-    assert.equal(controls, 0, 'no follow-ups during replay')
+    const slow = listen(seq - 1, url, 'demo', false)
+    const pings: string[] = []
+    const probes: string[] = []
+    let fastControls = 0,
+      slowControls = 0
+    feed.ws.on('ping', (data) => pings.push(data.toString()))
+    feed.ws.on('pong', () => fastControls++)
+    slow.ws.on('ping', (data) => {
+      probes.push(data.toString())
+      slow.ws.pong(String(seq)) // A stale acknowledgement must not cancel recovery.
+    })
+    slow.ws.on('pong', () => slowControls++)
+    await until(() => [feed, slow].every((c) => c.events.some((e) => e.type === 'ready')))
+    await wait(150)
+    assert.deepEqual([pings, probes, fastControls, slowControls], [[], [], 0, 0])
     await tick(a.hub, true, 1)
-    await until(() => feed.seqs().length === 2)
-    await wait(350)
-    assert.equal(controls, 3)
+    await until(() => slowControls === 5)
+    await wait(150)
+    assert.deepEqual(pings, [String(seq + 1)])
+    assert.deepEqual(probes, pings)
+    assert.ok(fastControls < 5, 'matching acknowledgement stopped recovery')
+    assert.equal(slowControls, 5)
     assert.deepEqual(feed.seqs(), [seq, seq + 1])
+    assert.deepEqual(slow.seqs(), feed.seqs())
   })
 })

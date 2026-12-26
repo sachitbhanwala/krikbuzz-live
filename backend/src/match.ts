@@ -39,12 +39,20 @@ async function lock(tx: Prisma.TransactionClient, matchId: string) {
   return { match, state: match.state as unknown as State }
 }
 export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId = 'demo') {
+  return (await runTick(hub, manual, forced, matchId)).event
+}
+async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, matchId: string) {
   const fixture = fixtureFor(matchId)
   if (!fixture) throw new HttpError(404, 'Match not found.')
   const committed = await db.$transaction(async (tx) => {
     const { state: prev, match } = await lock(tx, matchId)
     const { now } = match
-    if (!manual && match.seq && now.getTime() - match.lastAt.getTime() < fixture.interval) return null
+    // Compare timestamps on the database clock only. Convert the remaining
+    // duration to a local monotonic deadline before commit and fan-out.
+    const started = performance.now()
+    const elapsed = now.getTime() - match.lastAt.getTime()
+    if (!manual && match.seq && elapsed < fixture.interval)
+      return { nextAt: started + fixture.interval - Math.max(0, elapsed) }
     const { state, delivery, overTotal, settle } = deliver(prev, forced)
     const { round, innings, over } = delivery
     const seq = match.seq + 1
@@ -93,9 +101,18 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
       ) AS changed FROM saved`
     const { changed: standingsChanged, ...ball } = result
     const updated = { ...match, seq, state, lastAt: now, currentInnings: innings, round }
-    return { ball, updated, delivery, state, standingsChanged, overTotal, guided: guided !== null }
+    return {
+      ball,
+      updated,
+      delivery,
+      state,
+      standingsChanged,
+      overTotal,
+      guided: guided !== null,
+      nextAt: started + fixture.interval,
+    }
   })
-  if (!committed) return
+  if (!committed.ball) return { nextAt: committed.nextAt, event: undefined }
   const { ball, updated, delivery, state, standingsChanged, overTotal } = committed
   const event = asBall(ball, updated)
   event.commentarySource = committed.guided ? 'neural+gemini' : 'neural'
@@ -130,27 +147,18 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
         hub.publish({ type: 'summary', matchId, summary })
       })
       .catch(report)
-  return event
+  return { nextAt: committed.nextAt, event }
 }
 export function simulate(hub: Hub) {
   // One timer per fixture. PostgreSQL still arbitrates concurrent replicas.
   let stopped = false
   const timers = new Map<string, NodeJS.Timeout>()
-  for (const [index, { id, interval }] of fixtures.entries()) {
+  for (const [index, { id }] of fixtures.entries()) {
     const check = async () => {
       let delay = 250
       try {
-        const event = await tick(hub, false, undefined, id)
-        // Do not add the commit and broadcast time to every interval.
-        if (event && event.createdAt instanceof Date)
-          delay = Math.max(10, Math.min(interval, event.createdAt.getTime() + interval - Date.now()))
-        else {
-          const { lastAt } = await db.match.findUniqueOrThrow({
-            where: { id },
-            select: { lastAt: true },
-          })
-          delay = Math.max(50, Math.min(interval, lastAt.getTime() + interval - Date.now()))
-        }
+        const { nextAt } = await runTick(hub, false, undefined, id)
+        delay = Math.max(10, Math.ceil(nextAt - performance.now()))
       } catch (error) {
         report(error)
       }
