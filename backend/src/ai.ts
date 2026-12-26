@@ -25,6 +25,20 @@ export async function abusive(text: string) {
     /[@4301$]|!(?=[a-z01])/g,
     (c) => ({ '@': 'a', 4: 'a', 3: 'e', 0: 'o', 1: 'i', $: 's', '!': 'i' })[c] ?? c,
   )
+  // Keep direct threats and targeted insults blocked during provider outages.
+  // Retain the subject so cricket remarks like “that miss will hurt you” stay eligible.
+  const words = clean
+    .replace(/\b(i|we)[’']ll\b/g, '$1 will')
+    .replace(/[’']/g, '')
+    .replace(/[^\p{L}\p{M}]+/gu, ' ')
+    .trim()
+  if (
+    /\b(?:i will|im going to|we will) (?:hurt|harm) (?:you|him|her|them)\b/.test(words) ||
+    /\byou (?:should|deserve to) die\b/.test(words) ||
+    /\b(?:you are|youre) (?:a piece of )?(?:trash|garbage|worthless|pathetic)\b/.test(words) ||
+    /(?:^| )(?:तू|तुम|आप) (?:एक )?बेवकूफ\u093c?(?: |$)/u.test(words)
+  )
+    return true
   const bad =
     /\b(f+u+c+k+\w*|sh[i1]t\w*|bitch\w*|assholes?|bastards?|idiots?|morons?|losers?|stupid|dumbass|scum|retard\w*|cunt\w*|dickhead\w*|nigg(?:er|a)s?|chutiya\w*|madarchod\w*|bhenchod\w*|gandu\w*|kys|kill (?:you|yourself|him|her|them)|go die|i hate you|you (?:suck|are trash|are useless))\b/i
   if (

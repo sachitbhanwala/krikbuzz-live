@@ -49,6 +49,8 @@ export const asBall = (b: Ball, match?: Match): Event => ({
 const frames = new WeakMap<Event, string>()
 const replayPauseBytes = 512 * 1024
 const disconnectBytes = 4 * 1024 * 1024
+// Milliseconds after the live write. The first control requests a receipt.
+const recoveryTimes = [40, 80, 120, 200, 320, 480]
 function frame(event: Event) {
   const cached = frames.get(event)
   if (cached) return cached
@@ -129,7 +131,7 @@ export class Hub {
   private heartbeat: NodeJS.Timeout
   private repair: NodeJS.Timeout
   private followup?: NodeJS.Timeout
-  private followups = new Map<WebSocket, number>()
+  private followups = new Map<WebSocket, { token: string; start: number; step: number }>()
   constructor(server: HTTP) {
     const upgrades = new WindowLimit(180)
     const allowed = (req: import('node:http').IncomingMessage) =>
@@ -201,7 +203,12 @@ export class Hub {
         const since = cursor(url.searchParams.get('since'))
         this.raw.handleUpgrade(req, socket, head, (ws) => {
           alive.add(ws)
-          ws.on('pong', () => alive.add(ws))
+          ws.on('pong', (data) => {
+            alive.add(ws)
+            const pending = this.followups.get(ws)
+            // A heartbeat or delayed Pong for the previous ball cannot cancel this one.
+            if (pending && data.toString() === pending.token) this.followups.delete(ws)
+          })
           ws.on('error', () => ws.terminate())
           const peer = this.attach(
             matchId,
@@ -210,12 +217,15 @@ export class Hub {
               if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
               if (ws.readyState !== WebSocket.OPEN) return
               ws.send(frame(event))
-              if (event.type === 'ball' && event.via) this.afterLiveBall(ws)
+              if (event.type === 'ball' && event.via) this.afterLiveBall(ws, event.seq!)
             },
             () => ws.terminate(),
             () => ws.bufferedAmount,
           )
-          ws.on('close', () => this.peers.delete(peer))
+          ws.on('close', () => {
+            this.followups.delete(ws)
+            this.peers.delete(peer)
+          })
         })
       } catch {
         socket.destroy()
@@ -230,27 +240,30 @@ export class Hub {
     // A lost publication (Redis outage or a crashed writer) is recoverable from Postgres.
     this.repair = setInterval(() => this.checkHead().catch(report), 450)
   }
-  // A lost final segment can otherwise wait a full ball interval for new data.
-  // Three spaced, empty Pongs give TCP multiple chances to signal a gap.
-  // They require no client reply and never enter the JSON feed or replay.
-  private afterLiveBall(ws: WebSocket) {
-    this.followups.set(ws, 3)
+  // A matching Pong means the peer's WebSocket stack has read past the ball.
+  // Until then, spaced writes help TCP detect a lost tail on an idle stream.
+  // Never delay a ball, replay JSON or wait for a client to reply.
+  private afterLiveBall(ws: WebSocket, seq: number) {
+    this.followups.set(ws, { token: String(seq), start: performance.now(), step: 0 })
     if (this.followup) return
     this.followup = setInterval(() => {
-      for (const [socket, remaining] of this.followups) {
-        if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount) {
+      const now = performance.now()
+      for (const [socket, pending] of this.followups) {
+        const age = now - pending.start
+        if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount || age > 550) {
           this.followups.delete(socket)
           continue
         }
-        socket.pong()
-        if (remaining === 1) this.followups.delete(socket)
-        else this.followups.set(socket, remaining - 1)
+        if (age < recoveryTimes[pending.step]) continue
+        if (pending.step === 0) socket.ping(pending.token)
+        else socket.pong()
+        if (++pending.step === recoveryTimes.length) this.followups.delete(socket)
       }
       if (!this.followups.size) {
         clearInterval(this.followup)
         this.followup = undefined
       }
-    }, 45)
+    }, 20)
   }
   async connect() {
     for (const row of await db.match.findMany({ where: { id: { in: fixtures.map((f) => f.id) } } })) {

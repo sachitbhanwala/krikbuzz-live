@@ -62,7 +62,9 @@ Suppose the device has committed sequence 404. It reconnects with `since=404`. T
 
 If 412 arrives before 411, the peer resumes replay from 410. A server check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. A cursor ahead of a restored database triggers a reset frame. Both transports pause replay between pages under backpressure. A peer that exceeds the buffer ceiling or waits over 15 seconds for a page to drain must reconnect.
 
-For native WebSockets the hub follows each live ball with up to three empty Pong frames, spaced about 45 ms apart. These give TCP more opportunities to detect a gap on a quiet connection. The hub skips congested sockets. These controls carry no JSON and never enter ordered replay.
+For native WebSockets the hub sends the live ball immediately. A Ping carrying its sequence follows about 40 ms later. A matching Pong indicates that the peer's WebSocket stack read past the ball. Until then, the hub sends up to five small control frames over roughly half a second to help TCP detect lost data on an idle connection. It skips congested sockets and stops on a matching response, disconnect or timeout. These controls carry no JSON and never enter ordered replay. A Pong does not prove the browser rendered the score. The latency test still measures receipt of the original JSON ball against its stored creation time.
+
+The simulator calculates time remaining from two PostgreSQL timestamps under the match lock, then schedules its next check using a local monotonic timer. Clock differences between the app and database cannot force a replica to poll every few milliseconds. A replica that loses the race uses the same locked read to schedule its next attempt.
 
 Concurrent reconnects to a match share an in-flight database read of the current sequence. A new delivery invalidates that read for later arrivals. Each peer retains an independent cursor, pending queue and backpressure limit.
 
@@ -88,7 +90,7 @@ One process reserves a refresh under a PostgreSQL row lock, then releases the lo
 
 All Gemini attempts count toward rolling minute and 24-hour limits, including failures. The same lock protects those windows across processes and restarts. When a refresh is due, the app reserves capacity for it ahead of fan requests. It allows at most two refresh attempts per rolling day and shares provider cooldowns across replicas. Limits apply to this database only.
 
-Moderation is different. It is a classification task with a local abuse filter and an optional model veto. When the provider is unavailable the local filter alone has lower coverage. Model results cannot mutate runs, wickets, ranks or roles.
+Chat moderation checks normalized text for direct threats, targeted insults and profanity before asking Gemini for a second opinion. Either check can block a message with HTTP 422 before storage or broadcast. The local rules continue during provider outages and quota exhaustion, with lower coverage for contextual abuse. Model results cannot mutate runs, wickets, ranks or roles.
 
 ## What breaks first at 100,000 fans
 
