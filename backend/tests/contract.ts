@@ -434,4 +434,23 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.deepEqual(feed.seqs(), [seq, seq + 1])
     assert.deepEqual(slow.seqs(), feed.seqs())
   })
+  await t.test(
+    'paced native broadcasts preserve order across immediate updates and replay',
+    async () => {
+      const { seq } = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+      const group = Array.from({ length: 16 }, () => listen(seq - 1, url))
+      await until(() => group.every((c) => c.events.some((e) => e.type === 'ready')))
+      await tick(a.hub, true, 1)
+      a.hub.publish({ type: 'commentary', matchId: 'demo', seq: seq + 1, commentary: 'Test update' })
+      await tick(a.hub, true, 1)
+      await tick(a.hub, true, 1)
+      await until(() => group.every((c) => c.seqs().at(-1) === seq + 3))
+      for (const c of group) {
+        assert.deepEqual(c.seqs(), [seq, seq + 1, seq + 2, seq + 3])
+        const update = c.events.findIndex((e) => e.commentary === 'Test update')
+        assert.equal(c.events[update - 1]?.seq, seq + 1)
+        assert.equal(c.events[update - 1]?.type, 'ball')
+      }
+    },
+  )
 })
