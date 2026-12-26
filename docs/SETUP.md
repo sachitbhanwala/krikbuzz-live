@@ -131,7 +131,7 @@ Run the read-only probe against two Redis-connected replicas with synchronized c
 TARGET=http://localhost:4080 CLIENTS=50 BALLS=30 REQUIRE_CLUSTER=1 npm run load
 ```
 
-The [probe](../backend/tests/load.ts) waits for all sockets to finish initial replay, measures a shared window of new balls and reconnects from its start. It checks increasing sequences, identical commentary, delivery intervals and replay. A single delivery taking 1,000 ms or more fails the run. Add `DETAIL=1` for per-ball timings.
+The [probe](../backend/tests/load.ts) waits for all sockets to finish initial replay, measures a shared window of new balls and reconnects from its start. It checks increasing sequences, identical commentary, delivery intervals and replay. A single delivery taking 1,000 ms or more fails the run. Add `DETAIL=1` for per-ball timings. Set `TARGET_MS=800` to fail on any receipt at or above 800 ms. The probe reports both the selected target misses and the original one-second misses. The optional target cannot exceed 1,000 ms. For a five-run baseline use 60 balls per run and retain failed results.
 
 **Public measurements on 25 December 2026** · [Application commit](https://github.com/sachitbhanwala/krikbuzz-live/commit/cfddcba9313af2dcde3b7ba30d02e6920cfbe922)
 

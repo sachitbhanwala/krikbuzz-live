@@ -30,10 +30,10 @@ export async function bootstrap() {
     })
   }
 }
-async function lock(tx: Prisma.TransactionClient, matchId: string) {
-  // Sample database time after acquiring the row lock, even if another writer held it.
+async function readMatch(tx: Prisma.TransactionClient, matchId: string, lock: boolean) {
+  // For locked reads sample database time after acquiring the row lock.
   const [match] = await tx.$queryRaw<(Match & { now: Date })[]>`
-    WITH locked AS MATERIALIZED (SELECT * FROM "Match" WHERE id = ${matchId} FOR UPDATE)
+    WITH locked AS MATERIALIZED (SELECT * FROM "Match" WHERE id = ${matchId} ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty})
     SELECT locked.*, clock_timestamp() AS now FROM locked`
   if (!match) throw new HttpError(404, 'Match not found.')
   return { match, state: match.state as unknown as State }
@@ -44,11 +44,11 @@ export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId =
 async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, matchId: string) {
   const fixture = fixtureFor(matchId)
   if (!fixture) throw new HttpError(404, 'Match not found.')
-  const committed = await db.$transaction(async (tx) => {
-    const { state: prev, match } = await lock(tx, matchId)
+  const begin = performance.now()
+  const advance = async (tx: Prisma.TransactionClient) => {
+    const { state: prev, match } = await readMatch(tx, matchId, manual)
     const { now } = match
-    // Compare timestamps on the database clock only. Convert the remaining
-    // duration to a local monotonic deadline before commit and fan-out.
+    // Compare timestamps only on the database clock.
     const started = performance.now()
     const elapsed = now.getTime() - match.lastAt.getTime()
     if (!manual && match.seq && elapsed < fixture.interval)
@@ -58,8 +58,8 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
     const seq = match.seq + 1
     const guided = broadcast.render(delivery)
     const text = guided ?? line(delivery)
-    // A single write round trip under the same match lock. Settlement and
-    // voiding touch disjoint overs and become visible with the scorecard.
+    // Ordinary automatic ticks use one conditional statement and implicit commit.
+    // An outdated replica returns zero rows and cannot insert or publish a ball.
     const settlements = settle
       ? Prisma.sql`
       , scored AS (
@@ -81,11 +81,11 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
           AND points IS NULL AND NOT void RETURNING id
       )`
       : Prisma.empty
-    const [result] = await tx.$queryRaw<(Ball & { changed: boolean })[]>`
+    const statement = Prisma.sql`
       WITH advanced AS (
         UPDATE "Match" SET seq = ${seq}, state = ${JSON.stringify(state)}::jsonb,
           "lastAt" = (${now}::timestamptz AT TIME ZONE 'UTC'), "currentInnings" = ${innings}, round = ${round}
-        WHERE id = ${matchId} RETURNING id, seq, round, "currentInnings", "lastAt"
+        WHERE id = ${matchId} AND seq = ${match.seq} RETURNING id, seq, round, "currentInnings", "lastAt"
       ), saved AS (
         INSERT INTO "Ball" ("matchId",seq,round,innings,"createdAt","over",ball,batter,bowler,
           runs,extras,"extraType",legal,"totalRuns",wicket,score,wickets,"legalBalls","runRate",commentary,ai)
@@ -99,6 +99,21 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
         ${settle ? Prisma.sql`EXISTS(SELECT 1 FROM scored)` : Prisma.sql`false`}
         OR ${finished ? Prisma.sql`EXISTS(SELECT 1 FROM cancelled)` : Prisma.sql`false`}
       ) AS changed FROM saved`
+    const save = (client: Prisma.TransactionClient) =>
+      client.$queryRaw<(Ball & { changed: boolean })[]>(statement)
+    const writing = performance.now()
+    // Settlement needs a fresh snapshot after any concurrent pick commits.
+    // Recheck the cursor under lock before running either prediction CTE.
+    const [result] =
+      !manual && (settle || finished)
+        ? await db.$transaction(async (writer) => {
+            const [current] = await writer.$queryRaw<{ seq: number }[]>`
+            SELECT seq FROM "Match" WHERE id = ${matchId} FOR UPDATE`
+            if (current?.seq !== match.seq) return []
+            return save(writer)
+          })
+        : await save(tx)
+    if (!result) return { nextAt: performance.now() + 125 }
     const { changed: standingsChanged, ...ball } = result
     const updated = { ...match, seq, state, lastAt: now, currentInnings: innings, round }
     return {
@@ -109,14 +124,28 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
       standingsChanged,
       overTotal,
       guided: guided !== null,
+      started,
+      writing,
       nextAt: started + fixture.interval,
     }
-  })
+  }
+  const committed = manual ? await db.$transaction(advance) : await advance(db)
   if (!committed.ball) return { nextAt: committed.nextAt, event: undefined }
   const { ball, updated, delivery, state, standingsChanged, overTotal } = committed
   const event = asBall(ball, updated)
   event.commentarySource = committed.guided ? 'neural+gemini' : 'neural'
+  const saved = performance.now()
+  event.writeMs = Math.round(saved - committed.writing)
   hub.publish(event)
+  if (saved - begin > 120) {
+    console.warn('Slow delivery', {
+      seq: ball.seq,
+      readMs: Math.round(committed.started - begin),
+      computeMs: Math.round(committed.writing - committed.started),
+      writeMs: event.writeMs,
+      settlement: Boolean(standingsChanged),
+    })
+  }
   if (ball.wicket) void notifyWicket(ball).catch(report)
   if (standingsChanged) {
     const { round, innings, over } = delivery
@@ -150,21 +179,20 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
   return { nextAt: committed.nextAt, event }
 }
 export function simulate(hub: Hub) {
-  // One timer per fixture. PostgreSQL still arbitrates concurrent replicas.
+  // Let the last writer lead. A standby checks shortly after each deadline.
   let stopped = false
   const timers = new Map<string, NodeJS.Timeout>()
   for (const [index, { id }] of fixtures.entries()) {
     const check = async () => {
       let delay = 250
       try {
-        const { nextAt } = await runTick(hub, false, undefined, id)
-        delay = Math.max(10, Math.ceil(nextAt - performance.now()))
+        const { nextAt, event } = await runTick(hub, false, undefined, id)
+        delay = Math.max(10, Math.ceil(nextAt - performance.now())) + (event ? 0 : 100)
       } catch (error) {
         report(error)
       }
       if (!stopped) timers.set(id, setTimeout(check, delay))
     }
-    // Give demo the first slot and avoid four simultaneous transaction bursts.
     timers.set(id, setTimeout(check, index * 150))
   }
   return () => {
@@ -197,7 +225,7 @@ export async function predict(
   input: { round?: number; innings: number; over: number; bucket: string },
 ) {
   return db.$transaction(async (tx) => {
-    const { state } = await lock(tx, matchId)
+    const { state } = await readMatch(tx, matchId, true)
     const next = windowFor(state)
     if (
       input.over !== next.over ||

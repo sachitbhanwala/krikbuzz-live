@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
-import { WebSocket } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import { io } from 'socket.io-client'
 const testUrl = process.env.TEST_DATABASE_URL
 if (!testUrl || !new URL(testUrl).pathname.endsWith('_test') || testUrl === process.env.DATABASE_URL)
@@ -125,7 +125,11 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     await tick(a.hub, true, 'Wd')
     await request(api + '/predictions', input, adminToken, 409)
     await request(api + '/predictions', { ...input, over: 2 }, adminToken, 201)
-    for (let i = 0; i < 6; i++) await tick(a.hub, true, 0)
+    for (let i = 0; i < 5; i++) await tick(a.hub, true, 0)
+    // Two automatic writers compete at settlement. Exactly one may award points.
+    await db.match.update({ where: { id: 'demo' }, data: { lastAt: new Date(0) } })
+    const closing = await Promise.all([tick(a.hub, false, 0), tick(b.hub, false, 0)])
+    assert.equal(closing.filter(Boolean).length, 1)
     await until(() => client.seqs().length === 7)
     const first = client.events.find((e) => e.type === 'ball')
     assert.equal(first.extraType, 'Wd')
@@ -137,7 +141,8 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     const stored = await db.ball.findUniqueOrThrow({
       where: { matchId_seq: { matchId: 'demo', seq: first.seq } },
     })
-    const { fanoutAt, type, via, commentarySource, ...wire } = first
+    const { fanoutAt, type, via, commentarySource, writeMs, ...wire } = first
+    assert.ok(Number.isInteger(writeMs) && writeMs >= 0)
     assert.equal(commentarySource, 'neural')
     assert.ok(
       first.ai && first.commentary.includes(first.bowler) && first.commentary.includes(first.batter),
@@ -283,9 +288,15 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     assert.equal(newRound.seq, before.seq + 12)
   })
   await t.test('simultaneous simulator ticks have one writer', async () => {
-    await wait(2300)
-    const results = await Promise.all([tick(a.hub), tick(b.hub)])
+    await db.match.update({ where: { id: 'demo' }, data: { lastAt: new Date(0) } })
+    const results = await Promise.all([tick(a.hub, false, 1), tick(b.hub, false, 1)])
     assert.equal(results.filter(Boolean).length, 1)
+    const winner = results.find(Boolean)!
+    const stored = await db.ball.findUniqueOrThrow({
+      where: { matchId_seq: { matchId: 'demo', seq: winner.seq! } },
+    })
+    assert.equal(stored.createdAt.getTime(), (winner.createdAt as Date).getTime())
+    assert.equal(await tick(b.hub), undefined, 'early retry must respect the database clock')
   })
   await t.test(
     'multi-page replay under backpressure isolates live fans and resumes in order',
@@ -310,16 +321,30 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
 
       // Use real transports and storage. Control one outgoing buffer so the test
       // doesn't depend on OS socket sizes or a race with the client's TCP reads.
-      let target: WebSocket | undefined
+      let stallNext = true
       let backlog = 512 * 1024 + 1
       let checks = 0
-      const original = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount')!.get!
-      t.mock.getter(WebSocket.prototype, 'bufferedAmount', function (this: WebSocket) {
-        target ??= this
-        if (this !== target) return original.call(this)
-        checks++
-        return backlog
-      })
+      // Only the socket upgraded for this test can claim the simulated backlog.
+      // Older connections continue checking their own buffers during recovery.
+      const upgrade = WebSocketServer.prototype.handleUpgrade
+      t.mock.method(
+        WebSocketServer.prototype,
+        'handleUpgrade',
+        function (this: WebSocketServer, ...[req, socket, head, done]: Parameters<typeof upgrade>) {
+          upgrade.call(this, req, socket, head, (ws, request) => {
+            if (stallNext) {
+              stallNext = false
+              Object.defineProperty(ws, 'bufferedAmount', {
+                get() {
+                  checks++
+                  return backlog
+                },
+              })
+            }
+            done(ws, request)
+          })
+        },
+      )
       const slow = listen(prior.seq, url)
       await until(() => checks >= 2)
       const fast = listen(head, url)
@@ -338,8 +363,10 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       )
       assert.equal(replay[rows.length].match.seq, head)
 
+      slow.ws.terminate()
+      await until(() => slow.ws.readyState === WebSocket.CLOSED)
       // An over-limit buffer must close even while waiting for the next page.
-      target = undefined
+      stallNext = true
       checks = 0
       backlog = 512 * 1024 + 1
       const stalled = listen(head - 1, url)
