@@ -4,6 +4,9 @@ import assert from 'node:assert/strict'
 const origins = (process.env.TARGET ?? 'http://localhost:4080').split(',')
 const count = Number(process.env.CLIENTS ?? 50)
 const samples = Number(process.env.BALLS ?? 5)
+const targetMs = Number(process.env.TARGET_MS ?? 1000)
+assert.ok(Number.isInteger(targetMs) && targetMs > 0 && targetMs <= 1000)
+const missedBalls = new Set<number>()
 const matches: { id: string; seq: number }[] = await (await fetch(origins[0] + '/api/matches')).json()
 const demo = matches.find((m) => m.id === 'demo')
 assert.ok(demo && Number.isInteger(demo.seq), 'demo must have an integer cursor')
@@ -86,11 +89,28 @@ await Promise.all(
           created.set(last, timestamp)
           latencies.push(time - timestamp)
           if (time - timestamp >= 1000) lateClients.add(index)
+          if (time - timestamp >= targetMs) {
+            missedBalls.add(last)
+            console.log(
+              'miss',
+              last,
+              index,
+              time - timestamp,
+              e.via,
+              'write ms',
+              e.writeMs,
+              'fanout offset ms',
+              e.fanoutAt - timestamp,
+            )
+          }
           if (Number.isFinite(e.fanoutAt)) {
             serverTimes.push(e.fanoutAt - timestamp)
             afterFanout.push(time - e.fanoutAt)
           }
-          if (list.length === count && (process.env.DETAIL || Math.max(...list) - timestamp >= 1000)) {
+          if (
+            list.length === count &&
+            (process.env.DETAIL || Math.max(...list) - timestamp >= targetMs)
+          ) {
             const sorted = list.map((t) => t - timestamp).sort((a, b) => a - b)
             console.log({
               seq: last,
@@ -120,6 +140,9 @@ console.log({
   deliveryPaths: Object.fromEntries(paths),
   commentary: Object.fromEntries(sources),
   maxProbeLoopMs: Math.round(loop.max / 1e6),
+  targetMs,
+  missedBalls: missedBalls.size,
+  misses: latencies.filter((ms) => ms >= targetMs).length,
   lateClients: lateClients.size,
   maxBeforeFanoutMs: serverTimes.length ? Math.max(...serverTimes) : undefined,
   maxAfterFanoutMs: afterFanout.length ? Math.max(...afterFanout) : undefined,
@@ -170,4 +193,4 @@ assert.ok(
   gaps.every((gap) => gap >= 0 && gap <= 3000),
   'Demo exceeded three seconds between balls',
 )
-assert.ok(latencies[0] >= 0 && max < 1000, 'Clock skew or latency over budget')
+assert.ok(latencies[0] >= 0 && max < targetMs, 'Clock skew or latency over budget')

@@ -50,7 +50,7 @@ const frames = new WeakMap<Event, string>()
 const replayPauseBytes = 512 * 1024
 const disconnectBytes = 4 * 1024 * 1024
 // Milliseconds after the live write. The first control requests a receipt.
-const recoveryTimes = [40, 80, 120, 200, 320, 480]
+const recoveryTimes = [20, 50, 90, 150, 240, 400]
 function frame(event: Event) {
   const cached = frames.get(event)
   if (cached) return cached
@@ -211,9 +211,9 @@ export class Hub {
             if (pending && data.toString() === pending.token) this.followups.delete(ws)
           })
           ws.on('error', () => ws.terminate())
-          // Spread large native broadcasts over eight slots instead of bursting
-          // all writes into the same downstream queue at once.
-          const slot = nextSlot++ % 8
+          // Spread writes across individual milliseconds. Rotate the first
+          // slot each ball so a connection never inherits a permanent delay.
+          const slot = nextSlot++ % 32
           let pending: { event: Event; timer: NodeJS.Timeout } | undefined
           const write = (event: Event) => {
             if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
@@ -235,8 +235,11 @@ export class Hub {
               // One pending write at most. Nothing can overtake it, including
               // an immediate standings update or a second manual delivery.
               flush()
-              if (slot && this.raw.clients.size >= 8 && event.type === 'ball' && event.via)
-                pending = { event, timer: setTimeout(flush, slot * 5) }
+              const delay =
+                event.type === 'ball' && event.via && this.raw.clients.size >= 8
+                  ? (slot + event.seq!) % 32
+                  : 0
+              if (delay) pending = { event, timer: setTimeout(flush, delay) }
               else write(event)
             },
             () => ws.terminate(),
@@ -284,7 +287,7 @@ export class Hub {
         clearInterval(this.followup)
         this.followup = undefined
       }
-    }, 20)
+    }, 5)
   }
   async connect() {
     for (const row of await db.match.findMany({ where: { id: { in: fixtures.map((f) => f.id) } } })) {
@@ -460,8 +463,9 @@ export class Hub {
     }
   }
   publish(event: Event) {
-    this.local(event)
+    // Start the cross-replica write before iterating local clients.
     this.pub?.publish(channel, JSON.stringify({ event, source: this.source })).catch(report)
+    this.local(event)
   }
   async close() {
     clearInterval(this.followup)
