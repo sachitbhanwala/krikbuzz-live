@@ -35,6 +35,7 @@ export async function abusive(text: string) {
   if (
     /\b(?:i will|im going to|we will) (?:hurt|harm) (?:you|him|her|them)\b/.test(words) ||
     /\byou (?:should|deserve to) die\b/.test(words) ||
+    /\b(?:you|you are|youre) (?:a )?(?:pathetic |useless )?(?:clown|fool)\b/.test(words) ||
     /\b(?:you are|youre) (?:a piece of )?(?:trash|garbage|worthless|pathetic)\b/.test(words) ||
     /(?:^| )(?:तू|तुम|आप) (?:एक )?बेवकूफ\u093c?(?: |$)/u.test(words)
   )
@@ -125,6 +126,15 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
   }
   return {
     localized,
+    teams: cards.map(({ team, score, wickets, legalBalls }) => ({
+      name: team.toLowerCase(),
+      en: team + ' scored ' + score + '/' + wickets + ' in ' + overs(legalBalls) + ' overs.',
+      hi: team + ' का स्कोर ' + overs(legalBalls) + ' ओवर में ' + score + '/' + wickets + ' है।',
+    })),
+    matchTotals: {
+      wickets: c.wickets + (state.first?.wickets ?? 0),
+      extras: c.extras + (state.first?.extras ?? 0),
+    },
     top: leaders[0].runs
       ? tied(scorers) +
         (scorers.length > 1 ? ' share' : ' has') +
@@ -196,8 +206,22 @@ export async function answer(question: string, stats: Facts, language: Language 
   const q = normalize(question)
   if (/^(?:how many runs|runs?|kitne runs?|kitna|kitne|how many)$/.test(q)) return clarify
   const key = localIntent(q)
+  // Normalization strips match qualifiers for intent matching. Keep the requested scope.
+  if (
+    (key === 'wickets' || key === 'extras') &&
+    /\b(?:in|of|for) (?:this |the )?match\b|\bis match mein\b|इस मैच में/iu.test(question)
+  ) {
+    const count = stats.matchTotals[key]
+    if (hi) return 'मैच में ' + count + (key === 'wickets' ? ' विकेट गिरे हैं।' : ' अतिरिक्त रन मिले हैं।')
+    const noun = key === 'wickets' ? 'wicket' : 'extra'
+    return 'The match has seen ' + count + ' ' + noun + (count === 1 ? '.' : 's.')
+  }
   const name = key ? undefined : playerName(q)
   if (name) {
+    if (q === name + ' is score' || q === name + ' score' || q === 'score of ' + name) {
+      const team = stats.teams.find((t) => t.name === name)
+      if (team) return team[language]
+    }
     const players = stats.players.filter(
       (p) => p.name === name || p.name.split(' ').at(-1) === name || p.name.split(' ')[0] === name,
     )

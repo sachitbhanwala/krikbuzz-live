@@ -3,7 +3,7 @@ import { generate } from './provider.js'
 import type { Facts } from './ai.js'
 
 export type Language = 'en' | 'hi'
-export type Intent = Exclude<keyof Facts, 'players' | 'localized'>
+export type Intent = Exclude<keyof Facts, 'players' | 'localized' | 'teams' | 'matchTotals'>
 
 export function languageOf(text: string): Language {
   return /\p{Script=Devanagari}/u.test(text) ? 'hi' : 'en'
@@ -234,7 +234,7 @@ export function normalize(text: string) {
       /^how (?:many|much) runs? (?:are )?left (?:for|to get) (?:a )?(?:win|victory)$/,
       'runs to win',
     )
-    .replace(/^who (?:is )?(?:the )?top score$/, 'top scorer')
+    .replace(/^(?:who (?:is )?(?:the )?)?top score$/, 'top scorer')
     .replace(/^whos /, 'who is ')
 }
 const rules: [Intent, RegExp][] = [

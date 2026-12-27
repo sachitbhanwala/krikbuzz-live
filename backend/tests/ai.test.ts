@@ -279,3 +279,41 @@ test('local commentary stays within delivery facts for all outcomes, even on bal
   assert.ok(closes > 0)
   assert.equal(remote.mock.callCount(), 0)
 })
+
+test('a final-ball dismissal never brings the next batter to the crease', async () => {
+  let s = initial()
+  for (let i = 0; i < 119; i++) s = deliver(s, 1).state
+  const last = deliver(s, 'W')
+  const c = last.state.current
+  assert.equal(c.finished, true)
+  assert.equal(c.wickets, 1)
+  assert.equal(c.bat[c.striker].name, last.delivery.batter)
+  const stats = facts(last.state, last.delivery, 5)
+  assert.match(await answer('How many runs has Virat Kohli scored?', stats), /can’t answer/)
+})
+
+test('match totals and named team scores keep their scope in a chase', async () => {
+  let s = deliver(initial(), 4).state
+  s = deliver(s, 'Wd').state
+  for (let i = 0; i < 10; i++) s = deliver(s, 'W').state
+  const chase = deliver(s, 1)
+  const stats = facts(chase.state, chase.delivery, null)
+  assert.match(await answer('How many wickets have fallen in this match?', stats), /10 wickets/)
+  assert.match(await answer('How many wickets have fallen?', stats), /Australia.*0 wickets/)
+  assert.match(await answer('इस मैच में कितने विकेट गिरे हैं?', stats), /10 विकेट/)
+  assert.match(await answer('How many extras in the match?', stats), /1 extra\b/)
+  assert.match(await answer("What's India's score?", stats), /India.*5\/10/)
+  assert.match(await answer("What is Australia's score?", stats), /Australia.*1\/0/)
+  assert.match(await answer("What's Australia's score?", recorded), /can’t answer/)
+  assert.equal(await answer('What is the top score?', stats), stats.top)
+})
+
+test('local moderation handles targeted insults without blocking cricket discussion', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 503 }))
+  for (const text of ['You pathetic clown', 'Get lost you fool']) {
+    assert.equal(await abusive(text), true, text)
+  }
+  for (const text of ['That slower ball can fool anyone', 'The umpire lost count']) {
+    assert.equal(await abusive(text), false, text)
+  }
+})

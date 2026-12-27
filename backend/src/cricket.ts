@@ -184,7 +184,7 @@ export function deliver(previous: State, forced?: Outcome) {
     c.wickets++
     bowl.wickets++
     c.partnership = c.pairBalls = 0
-    if (c.wickets < 10) c.striker = c.wickets + 1
+    if (c.wickets < 10 && c.legalBalls < 120) c.striker = c.wickets + 1
   } else if ((runs + Number(kind === 'Lb' || kind === 'B')) % 2 === 1) swap()
   const complete = legal && ball === 6
   const overTotal = c.overRuns
