@@ -69,7 +69,7 @@ Run `openssl rand -hex 32` twice. In `.env`, set `JWT_SECRET` and `POSTGRES_PASS
 ## Test logins
 
 - **Guest** — Open the [live demo](https://krikbuzz-live-production-d758b81b.up.railway.app/) without signing in. Watch the score or ask “Who is the top scorer?”
-- **Fan** — Select **Sign in → Create account**, choose an unused email and a password of 8–72 bytes, then use that account to test predictions, chat and background alerts. There is no shared password.
+- **Fan** — Select **Sign in → Create account**, choose an unused email and a password of at least 8 characters and at most 72 UTF-8 bytes, then use that account to test predictions, chat and background alerts. There is no shared password.
 - **Admin** — To test simulation locally, follow [admin setup](docs/SETUP.md#fixtures-and-accounts) and sign in with your own local account. Production administrator credentials are private.
 
 ## AI usage log

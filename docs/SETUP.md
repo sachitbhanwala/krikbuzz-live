@@ -54,9 +54,9 @@ Open [the match centre](http://localhost:4080). Use `npm run dev` to watch backe
 
 Only `demo` runs. The sequence continues across rounds. Older match links open the demo.
 
-**Fan access.** Choose **Sign in → Create account** and enter a display name, unused email and password of 8–72 bytes. Sign in to submit predictions, post chat messages and subscribe to background alerts. The app has no default login.
+**Fan access.** Choose **Sign in → Create account** and enter a display name, unused email and password of at least 8 characters and at most 72 UTF-8 bytes. Sign in to submit predictions, post chat messages and subscribe to background alerts. The app has no default login.
 
-**Admin access.** Set `ADMIN_EMAIL` to an unused address and `ADMIN_PASSWORD` to a unique password of 14–72 bytes. For Node, put these in the ignored `.env` temporarily and run `npm run admin`. For Compose, export both in your shell and run `docker compose exec -e ADMIN_EMAIL -e ADMIN_PASSWORD api1 npm run admin`. Remove the temporary settings afterwards. Log in through the normal endpoint to use the admin-only simulation route.
+**Admin access.** Set `ADMIN_EMAIL` to an unused address and `ADMIN_PASSWORD` to a unique password of at least 14 characters and at most 72 UTF-8 bytes. For Node, put these in the ignored `.env` temporarily and run `npm run admin`. For Compose, export both in your shell and run `docker compose exec -e ADMIN_EMAIL -e ADMIN_PASSWORD api1 npm run admin`. Remove the temporary settings afterwards. Log in through the normal endpoint to use the admin-only simulation route.
 
 ## Gemini
 

@@ -62,13 +62,13 @@ Suppose the device has committed sequence 404. It reconnects with `since=404`. T
 
 If 412 arrives before 411, the peer resumes replay from 410. A server check every 450 ms with connected peers repairs a missing final publication, including a crash between commit and publish. A cursor ahead of a restored database triggers a reset frame. Both transports pause replay between pages under backpressure. A peer that exceeds the buffer ceiling or waits over 15 seconds for a page to drain must reconnect.
 
-When a gateway has at least eight native sockets, it spreads live writes across 32 rotating slots spaced 1 ms apart to reduce simultaneous bursts. The last slot adds 31 ms of scheduled delay. Each socket can have one pending live ball. Any subsequent event flushes that ball first, and disconnect cancels its timer. Replay and the Socket.IO browser feed bypass this pacing.
+When a gateway has at least eight native sockets, it spreads live writes across eight rotating slots spaced 1 ms apart to reduce simultaneous bursts. The last slot adds 7 ms of scheduled delay. Each socket can have one pending live ball. Any subsequent event flushes that ball first, and disconnect cancels its timer. Replay and the Socket.IO browser feed bypass this pacing.
 
-For native WebSockets a Ping carrying the sequence follows the live write about 20 ms later. A matching Pong indicates that the peer's WebSocket stack read past the ball. Until then, the hub sends up to five small control frames over roughly 400 ms to help TCP detect lost data on an idle connection. It skips congested sockets and stops on a matching response, disconnect or timeout. These controls carry no JSON and never enter ordered replay. A Pong does not prove the browser rendered the score. The latency test still measures receipt of the original JSON ball against its stored creation time.
+For native WebSockets a Ping carrying the sequence follows the live write about 10 ms later. A matching Pong indicates that the peer's WebSocket stack read past the ball. Until then, the hub sends up to five small control frames over roughly 360 ms to help TCP detect lost data on an idle connection. It skips congested sockets and stops on a matching response, disconnect or timeout. These controls carry no JSON and never enter ordered replay. A Pong does not prove the browser rendered the score. The latency test still measures receipt of the original JSON ball against its stored creation time.
 
 The simulator calculates time remaining from two PostgreSQL timestamps, then schedules its next check using a local monotonic timer. Clock differences between the app and database cannot force a replica to poll every few milliseconds. A replica whose conditional update loses the race rechecks the persisted head before attempting another delivery.
 
-Concurrent reconnects to a match share an in-flight database read of the current sequence. A new delivery invalidates that read for later arrivals. Each peer retains an independent cursor, pending queue and backpressure limit.
+Concurrent reconnects to a match share an in-flight database read of the current sequence. Peers requesting the same sequence range also share a single in-flight page query and native JSON encoding. Completed page reads leave the map immediately so later reconnects can see commentary updates. Every 32 deliveries the replay loop yields to timers and live I/O. A new delivery invalidates that read for later arrivals. Each peer retains an independent cursor, pending queue and backpressure limit.
 
 The browser waits until a chat panel approaches the viewport to load its history. On reconnect, Socket.IO sends newer chat messages, the latest summary and commentary patches for cached balls. The browser merges messages by ID, including messages that arrived while the initial request was running. Private query data stays in memory. A session change clears cached picks. A new pick ID or a pending over that ended during the outage triggers one history refresh.
 
@@ -97,7 +97,7 @@ Chat moderation checks normalized text for direct threats, targeted insults and 
 ## Trade-offs
 
 - **Replay and storage.** PostgreSQL keeps an ordered delivery history so disconnected clients can recover missed balls. Storage grows even without viewers. A tiered archive would need to preserve the same sequence-based replay contract.
-- **Delivery and latency.** Redis distributes events across instances quickly. A lost publication requires a database check. Spreading simultaneous native writes over 31 ms adds a small scheduling delay to reduce traffic bursts.
+- **Delivery and latency.** Redis distributes events across instances quickly. A lost publication requires a database check. Spreading simultaneous native writes over 7 ms adds a small scheduling delay to reduce traffic bursts.
 - **AI and reliability.** Constrained commentary and cached model choices keep external inference off the live path. This limits phrasing variety. Local chat checks cover fewer contextual cases than the model.
 
 ## What breaks first at 100,000 fans
