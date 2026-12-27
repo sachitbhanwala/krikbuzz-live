@@ -157,7 +157,6 @@ nav button[aria-current]:after {
   right: 0;
   bottom: -1px;
 }
-.dot,
 .live i {
   display: block;
   background: var(--mint);
