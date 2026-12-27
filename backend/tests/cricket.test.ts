@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  catalogue as fixtures,
+  fixtures,
   initial,
   deliver,
   windowFor,
@@ -15,8 +15,15 @@ const play = (...sequence: Outcome[]) =>
 test('every fixture targets the original 2.25-second interval', () => {
   for (const fixture of fixtures) assert.equal(fixture.interval, 2250, fixture.name)
 })
-test('all eight squads, chase results and round rollover retain their own fixture', () => {
-  assert.equal(new Set(fixtures.flatMap((f) => f.sides.map((s) => s.name))).size, 8)
+test('only India vs Australia is active and the squads survive round rollover', () => {
+  assert.deepEqual(
+    fixtures.map((f) => f.id),
+    ['demo'],
+  )
+  assert.deepEqual(
+    fixtures[0].sides.map((s) => s.name),
+    ['India', 'Australia'],
+  )
   for (const f of fixtures) {
     let state = initial(1, f)
     for (const side of f.sides) {

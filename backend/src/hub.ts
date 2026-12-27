@@ -153,11 +153,6 @@ export class Hub {
         const last = cursor(since)
         const firstPending = cursor(pending)
         const chatCursor = chatSince === undefined ? undefined : cursor(chatSince)
-        if (options.scores === '1') {
-          const others = [...this.scores.values()].filter((s) => s.id !== matchId)
-          socket.join(others.map((s) => 'ticker:' + s.id))
-          socket.emit('scores', others)
-        }
         const peer = this.attach(
           matchId,
           last,
@@ -315,7 +310,7 @@ export class Hub {
   currentScore(id: string) {
     return this.scores.get(id)
   }
-  // Share the same ordered totals as the fixture strip while the UI starts.
+  // Stream the latest ordered totals while the UI starts.
   preview(id: string, send: (score: Score) => void) {
     const listeners = this.previews.get(id) ?? new Set()
     this.previews.set(id, listeners)
@@ -438,7 +433,6 @@ export class Hub {
       const score = compactScore(event.match)
       this.scores.set(score.id, score)
       for (const send of this.previews.get(score.id) ?? []) send(score)
-      this.io.to('ticker:' + score.id).emit('scores', [score])
     }
     for (const peer of this.peers) if (peer.matchId === event.matchId) this.dispatch(peer, event)
   }

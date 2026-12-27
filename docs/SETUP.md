@@ -109,20 +109,6 @@ The [smoke test](../backend/tests/smoke.ts) checks database health and that only
 
 If the preview times out, check that the proxy forwards `text/event-stream` without buffering. If replay fails, compare the fixture ID and last applied sequence across the browser, socket and `/balls?since=` response. The check fails on a measured interval over three seconds. Use the separate load test below for client latency.
 
-### Historical four-match results on 25 December 2026
-
-Tested the production build of [development at e9d4a3c](https://github.com/sachitbhanwala/krikbuzz-live/commit/e9d4a3ced1220b14d7e2c448fc25a2e4ad1346f6) with the new smoke check on macOS, Node 22.12.0 and PostgreSQL 15.14. Two empty test databases applied all five migrations. One Node process served the smoke and load tests over loopback with local commentary, without Redis or external AI calls.
-
-| Check | Observed result |
-| --- | --- |
-| Build and tests | Clean locked install, production build and TypeScript checks passed. Node reported 19 unit tests and 20 integration tests passing, including parent suites. No skips. |
-| Browser | Headless Chrome passed startup score display, 320 px keyboard and touch checks, match switching, login, predictions, chat, Q&A, offline reload and four-ball recovery. |
-| Four fixtures | Each socket replayed one missed delivery and received a new live ball. Scores agreed with the preview and REST history. Intervals ranged from 2,251 to 2,253 ms. |
-| Fault checks | A temporary local server simulated a wrong fixture, skipped preview sequence, premature ready event, incorrect preview runs and mismatched stored total. The probe rejected all five. |
-| Demo load | 50 clients received ten balls each. All 500 deliveries arrived, with p95 of 9 ms, maximum of 11 ms, maximum spread of 4 ms and longest ball interval of 2,254 ms. Replay was contiguous through sequence 13. |
-
-Repeat the checks from the evaluation region after deployment. The public measurements below cover a separate run.
-
 ## Delivery tests
 
 Run the read-only probe against two Redis-connected replicas with synchronized clocks. Set `TARGET` to your own deployment, or omit `REQUIRE_CLUSTER` for one local process.
@@ -133,17 +119,7 @@ TARGET=http://localhost:4080 CLIENTS=50 BALLS=30 REQUIRE_CLUSTER=1 npm run load
 
 The [probe](../backend/tests/load.ts) waits for all sockets to finish initial replay, measures a shared window of new balls and reconnects from its start. It checks increasing sequences, identical commentary, delivery intervals and replay. A single delivery taking 1,000 ms or more fails the run. Add `DETAIL=1` for per-ball timings. Set `TARGET_MS=800` to fail on any receipt at or above 800 ms. The probe reports both the selected target misses and the original one-second misses. The optional target cannot exceed 1,000 ms. For a five-run baseline use 60 balls per run and retain failed results.
 
-**Public measurements on 25 December 2026** · [Application commit](https://github.com/sachitbhanwala/krikbuzz-live/commit/cfddcba9313af2dcde3b7ba30d02e6920cfbe922)
-
-| Railway edge | Clients | Balls | Received | Late | p95 | Maximum |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Singapore, run 1 | 50 | 20 | 1,000 | 0 | 379 ms | 492 ms |
-| Singapore, run 2 | 50 | 20 | 1,000 | 0 | 337 ms | 620 ms |
-| Singapore, run 3 | 50 | 20 | 1,000 | 0 | 387 ms | 501 ms |
-| [Virginia, GitHub Actions](https://github.com/sachitbhanwala/krikbuzz-live/actions/runs/51778229175) | 50 | 10 | 500 | 0 | 36 ms | 62 ms |
-| Singapore, run 4 | 50 | 30 | 1,500 | 0 | 470 ms | 594 ms |
-
-Each delivery is one ball received by one client. Some test windows overlapped. The edges identify network entry points. Both app replicas ran in US East. Timings start at the PostgreSQL creation timestamp and end at native WebSocket receipt. Initial page load and rendering are separate. Network conditions and clock alignment affect results.
+Use the stored creation time and the client receipt time to measure latency. Clock differences and the network route affect the result. Initial page load and rendering are measured separately.
 
 ## Railway deployment
 

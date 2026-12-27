@@ -36,114 +36,6 @@ const teams = {
       'Josh Hazlewood',
     ],
   },
-  ENG: {
-    name: 'England',
-    flag: '/gb-eng.svg',
-    rotation: [8, 10, 7, 9, 6],
-    players: [
-      'Phil Salt',
-      'Jos Buttler',
-      'Will Jacks',
-      'Harry Brook',
-      'Liam Livingstone',
-      'Jamie Smith',
-      'Sam Curran',
-      'Chris Jordan',
-      'Jofra Archer',
-      'Adil Rashid',
-      'Mark Wood',
-    ],
-  },
-  NZ: {
-    name: 'New Zealand',
-    flag: '/nz.svg',
-    rotation: [10, 8, 7, 9, 6],
-    players: [
-      'Devon Conway',
-      'Finn Allen',
-      'Kane Williamson',
-      'Daryl Mitchell',
-      'Glenn Phillips',
-      'Mark Chapman',
-      'Mitchell Santner',
-      'James Neesham',
-      'Lockie Ferguson',
-      'Ish Sodhi',
-      'Trent Boult',
-    ],
-  },
-  PAK: {
-    name: 'Pakistan',
-    flag: '/pk.svg',
-    rotation: [8, 10, 9, 7, 6],
-    players: [
-      'Mohammad Rizwan',
-      'Babar Azam',
-      'Saim Ayub',
-      'Fakhar Zaman',
-      'Usman Khan',
-      'Iftikhar Ahmed',
-      'Shadab Khan',
-      'Imad Wasim',
-      'Shaheen Afridi',
-      'Haris Rauf',
-      'Naseem Shah',
-    ],
-  },
-  SA: {
-    name: 'South Africa',
-    flag: '/za.svg',
-    rotation: [8, 10, 6, 9, 7],
-    players: [
-      'Quinton de Kock',
-      'Reeza Hendricks',
-      'Aiden Markram',
-      'Tristan Stubbs',
-      'Heinrich Klaasen',
-      'David Miller',
-      'Marco Jansen',
-      'Keshav Maharaj',
-      'Kagiso Rabada',
-      'Tabraiz Shamsi',
-      'Anrich Nortje',
-    ],
-  },
-  SL: {
-    name: 'Sri Lanka',
-    flag: '/lk.svg',
-    rotation: [8, 10, 7, 9, 6],
-    players: [
-      'Pathum Nissanka',
-      'Kusal Mendis',
-      'Kusal Perera',
-      'Kamindu Mendis',
-      'Charith Asalanka',
-      'Dasun Shanaka',
-      'Wanindu Hasaranga',
-      'Maheesh Theekshana',
-      'Dushmantha Chameera',
-      'Matheesha Pathirana',
-      'Nuwan Thushara',
-    ],
-  },
-  BAN: {
-    name: 'Bangladesh',
-    flag: '/bd.svg',
-    rotation: [8, 10, 6, 9, 7],
-    players: [
-      'Litton Das',
-      'Tanzid Hasan',
-      'Najmul Hossain Shanto',
-      'Towhid Hridoy',
-      'Shakib Al Hasan',
-      'Mahmudullah',
-      'Mahedi Hasan',
-      'Rishad Hossain',
-      'Taskin Ahmed',
-      'Mustafizur Rahman',
-      'Tanzim Hasan Sakib',
-    ],
-  },
 }
 
 function fixture(id: string, home: keyof typeof teams, away: keyof typeof teams, venue: string) {
@@ -158,14 +50,7 @@ function fixture(id: string, home: keyof typeof teams, away: keyof typeof teams,
     ],
   }
 }
-export const catalogue = [
-  fixture('demo', 'IND', 'AUS', 'Wankhede Stadium, Mumbai'),
-  fixture('eng-nz', 'ENG', 'NZ', 'Lord’s, London'),
-  fixture('pak-sa', 'PAK', 'SA', 'Gaddafi Stadium, Lahore'),
-  fixture('sl-ban', 'SL', 'BAN', 'R. Premadasa Stadium, Colombo'),
-]
-// Only these fixtures are scheduled, listed and accepted by the API and hub.
-export const fixtures = [catalogue[0]]
+export const fixtures = [fixture('demo', 'IND', 'AUS', 'Wankhede Stadium, Mumbai')]
 export type Fixture = (typeof fixtures)[number]
 export const fixtureFor = (id: unknown) => fixtures.find((f) => f.id === id)
 export type Outcome = 0 | 1 | 2 | 3 | 4 | 6 | 'W' | 'Wd' | 'Nb' | 'B' | 'Lb'
@@ -235,7 +120,7 @@ export function initial(round = 1, fixture = fixtures[0]) {
   }
 }
 export type State = ReturnType<typeof initial>
-// The score strip only needs public innings totals for the other fixtures.
+// The public preview only needs innings totals.
 export function compactScore({ id, seq, state }: { id: string; seq: number; state: State }) {
   const score = (c: Card) => ({ score: c.score, wickets: c.wickets, legalBalls: c.legalBalls })
   return {
@@ -247,8 +132,8 @@ export function compactScore({ id, seq, state }: { id: string; seq: number; stat
 }
 function advance(state: State) {
   if (!state.current.finished) return state
-  // Pre-catalogue demo snapshots have no fixtureId.
-  const fixture = catalogue.find((f) => f.id === (state.fixtureId ?? 'demo'))
+  // Older demo snapshots have no fixtureId.
+  const fixture = fixtureFor(state.fixtureId ?? 'demo')
   if (!fixture) throw Error('Unknown fixture')
   if (state.first) return initial(state.round + 1, fixture)
   return { ...state, innings: 2, first: state.current, current: newCard(1, fixture) }

@@ -23,7 +23,7 @@ export type Rank = {
 }
 export type Message = { id: number; user: Pick<User, 'id' | 'name'>; text: string; createdAt: string }
 export type Ball = Delivery & { seq: number; commentary: string; ai: boolean; createdAt: string }
-export type Summary = { round: number; innings: number; highlights: string[] }
+type Summary = { round: number; innings: number; highlights: string[] }
 export type Match = { id: string; seq: number; state: State; next: WindowPick }
 export type Centre = { match: Match; balls: Ball[]; summary: Summary | null }
 type Resume = {

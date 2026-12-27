@@ -106,7 +106,7 @@ export async function createApp(automatic = true) {
     res.json(await match.centre(res.locals.matchId))
   })
   // Reuse the navigation's HTTP/2 connection for a short public score stream.
-  router.get('/preview', ipLimit(180), (req, res) => {
+  router.get('/preview', ipLimit(180), (_, res) => {
     res.set({
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-store, no-transform',
