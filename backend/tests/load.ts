@@ -114,6 +114,8 @@ await Promise.all(
             const sorted = list.map((t) => t - timestamp).sort((a, b) => a - b)
             console.log({
               seq: last,
+              writeMs: e.writeMs,
+              sqlMs: e.sqlMs,
               beforeFanoutMs: e.fanoutAt ? e.fanoutAt - timestamp : undefined,
               minMs: sorted[0],
               medianMs: sorted[Math.floor(count / 2)],

@@ -41,6 +41,15 @@ async function readMatch(tx: Prisma.TransactionClient, matchId: string, lock: bo
 export async function tick(hub: Hub, manual = false, forced?: Outcome, matchId = 'demo') {
   return (await runTick(hub, manual, forced, matchId)).event
 }
+// Only sample an outstanding slow save, from a different connection. Never wait
+// for diagnostics on the delivery path or log query text or parameter values.
+async function sampleWriter(seq: number) {
+  const rows = await db.$queryRaw<{ kind: string | null; wait: string | null }[]>`
+    SELECT wait_event_type AS kind, wait_event AS wait FROM pg_stat_activity
+    WHERE datname = current_database() AND pid <> pg_backend_pid()
+      AND state = 'active' AND query LIKE '%/* krikbuzz:save */%'`
+  console.warn('Writer sample', JSON.stringify({ seq, rows }))
+}
 async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, matchId: string) {
   const fixture = fixtureFor(matchId)
   if (!fixture) throw new HttpError(404, 'Match not found.')
@@ -81,11 +90,17 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
           AND points IS NULL AND NOT void RETURNING id
       )`
       : Prisma.empty
+    // A standby must not queue behind the leader or a pick. Manual and
+    // settlement writes already own the row in their transaction.
+    const automatic = !manual && !settle && !finished
+    const candidate = automatic
+      ? Prisma.sql`(SELECT id FROM "Match" WHERE id = ${matchId} AND seq = ${match.seq} FOR UPDATE SKIP LOCKED)`
+      : Prisma.sql`${matchId}`
     const statement = Prisma.sql`
-      WITH advanced AS (
+      /* krikbuzz:save */ WITH advanced AS (
         UPDATE "Match" SET seq = ${seq}, state = ${JSON.stringify(state)}::jsonb,
           "lastAt" = (${now}::timestamptz AT TIME ZONE 'UTC'), "currentInnings" = ${innings}, round = ${round}
-        WHERE id = ${matchId} AND seq = ${match.seq} RETURNING id, seq, round, "currentInnings", "lastAt"
+        WHERE id = ${candidate} AND seq = ${match.seq} RETURNING id, seq, round, "currentInnings", "lastAt"
       ), saved AS (
         INSERT INTO "Ball" ("matchId",seq,round,innings,"createdAt","over",ball,batter,bowler,
           runs,extras,"extraType",legal,"totalRuns",wicket,score,wickets,"legalBalls","runRate",commentary,ai)
@@ -95,26 +110,28 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
           ${delivery.runRate}, ${text}, true
         FROM advanced RETURNING *
       ) ${settlements} ${voids}
-      SELECT saved.*, (
+      SELECT saved.*, (EXTRACT(EPOCH FROM clock_timestamp() - statement_timestamp()) * 1000)::int AS "sqlMs", (
         ${settle ? Prisma.sql`EXISTS(SELECT 1 FROM scored)` : Prisma.sql`false`}
         OR ${finished ? Prisma.sql`EXISTS(SELECT 1 FROM cancelled)` : Prisma.sql`false`}
       ) AS changed FROM saved`
     const save = (client: Prisma.TransactionClient) =>
-      client.$queryRaw<(Ball & { changed: boolean })[]>(statement)
+      client.$queryRaw<(Ball & { changed: boolean; sqlMs: number })[]>(statement)
     const writing = performance.now()
     // Settlement needs a fresh snapshot after any concurrent pick commits.
     // Recheck the cursor under lock before running either prediction CTE.
-    const [result] =
+    const timer = setTimeout(() => void sampleWriter(seq).catch(report), 120)
+    const [result] = await (
       !manual && (settle || finished)
-        ? await db.$transaction(async (writer) => {
+        ? db.$transaction(async (writer) => {
             const [current] = await writer.$queryRaw<{ seq: number }[]>`
-            SELECT seq FROM "Match" WHERE id = ${matchId} FOR UPDATE`
+            SELECT seq FROM "Match" WHERE id = ${matchId} FOR UPDATE SKIP LOCKED`
             if (current?.seq !== match.seq) return []
             return save(writer)
           })
-        : await save(tx)
-    if (!result) return { nextAt: performance.now() + 125 }
-    const { changed: standingsChanged, ...ball } = result
+        : save(tx)
+    ).finally(() => clearTimeout(timer))
+    if (!result) return { nextAt: performance.now() }
+    const { changed: standingsChanged, sqlMs, ...ball } = result
     const updated = { ...match, seq, state, lastAt: now, currentInnings: innings, round }
     return {
       ball,
@@ -122,6 +139,7 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
       delivery,
       state,
       standingsChanged,
+      sqlMs,
       overTotal,
       guided: guided !== null,
       started,
@@ -136,15 +154,20 @@ async function runTick(hub: Hub, manual: boolean, forced: Outcome | undefined, m
   event.commentarySource = committed.guided ? 'neural+gemini' : 'neural'
   const saved = performance.now()
   event.writeMs = Math.round(saved - committed.writing)
+  event.sqlMs = committed.sqlMs
   hub.publish(event)
   if (saved - begin > 120) {
-    console.warn('Slow delivery', {
-      seq: ball.seq,
-      readMs: Math.round(committed.started - begin),
-      computeMs: Math.round(committed.writing - committed.started),
-      writeMs: event.writeMs,
-      settlement: Boolean(standingsChanged),
-    })
+    console.warn(
+      'Slow delivery',
+      JSON.stringify({
+        seq: ball.seq,
+        readMs: Math.round(committed.started - begin),
+        computeMs: Math.round(committed.writing - committed.started),
+        writeMs: event.writeMs,
+        sqlMs: event.sqlMs,
+        settlement: Boolean(standingsChanged),
+      }),
+    )
   }
   if (ball.wicket) void notifyWicket(ball).catch(report)
   if (standingsChanged) {

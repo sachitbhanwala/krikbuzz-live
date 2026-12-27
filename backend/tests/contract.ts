@@ -141,7 +141,8 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
     const stored = await db.ball.findUniqueOrThrow({
       where: { matchId_seq: { matchId: 'demo', seq: first.seq } },
     })
-    const { fanoutAt, type, via, commentarySource, writeMs, ...wire } = first
+    const { fanoutAt, type, via, commentarySource, writeMs, sqlMs, ...wire } = first
+    assert.ok(Number.isInteger(sqlMs))
     assert.ok(Number.isInteger(writeMs) && writeMs >= 0)
     assert.equal(commentarySource, 'neural')
     assert.ok(
@@ -289,6 +290,12 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
   })
   await t.test('simultaneous simulator ticks have one writer', async () => {
     await db.match.update({ where: { id: 'demo' }, data: { lastAt: new Date(0) } })
+    await db.$transaction(async (holder) => {
+      const [locked] = await holder.$queryRaw<{ seq: number }[]>`
+        SELECT seq FROM "Match" WHERE id = 'demo' FOR UPDATE`
+      assert.equal(await Promise.race([tick(b.hub, false, 1), wait(1000, 'blocked')]), undefined)
+      assert.equal(await holder.ball.count({ where: { matchId: 'demo', seq: { gt: locked.seq } } }), 0)
+    })
     const results = await Promise.all([tick(a.hub, false, 1), tick(b.hub, false, 1)])
     assert.equal(results.filter(Boolean).length, 1)
     const winner = results.find(Boolean)!
