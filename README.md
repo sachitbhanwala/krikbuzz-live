@@ -50,9 +50,15 @@ The app opens directly on **India vs Australia** at Wankhede Stadium, Mumbai. A 
 
 ### Delivery checks
 
-On 27 December 2026, [release 83aecb1](https://github.com/sachitbhanwala/krikbuzz-live/commit/83aecb1) passed five consecutive 50-client tests per route. Each run measured 60 new balls and verified ordered replay. The slowest of 15,000 receipts through Singapore took 728 ms. The [independent GitHub Actions run](https://github.com/sachitbhanwala/krikbuzz-live/actions/runs/52034795899) measured another 15,000 through Virginia with a maximum of 768 ms.
+On 27 December 2026, **all 6,500 WebSocket messages arrived in under one second** across three tests of [release f37c4c8](https://github.com/sachitbhanwala/krikbuzz-live/commit/f37c4c895e95035942ebe05457426c2a983cbc48) on Railway. Each run connected 50 clients across two replicas and verified that a reconnecting client received every missed ball in order.
 
-These results cover connected clients on those routes. [Repeat the test](docs/SETUP.md#delivery-tests) or read about [replay and scaling](ARCHITECTURE.md).
+| Network route | Live balls | Messages received | 95th percentile | Slowest |
+| --- | ---: | ---: | ---: | ---: |
+| Singapore, run 1 | 60 | 3,000 / 3,000 | 256 ms | 656 ms |
+| Singapore, run 2 | 60 | 3,000 / 3,000 | 283 ms | 979 ms |
+| Los Angeles, [GitHub Actions](https://github.com/sachitbhanwala/krikbuzz-live/actions/runs/52100445962) | 10 | 500 / 500 | 65 ms | 77 ms |
+
+Latency runs from the stored ball creation time to client receipt after initial catch-up. Network conditions and clock differences affect these measurements. [Repeat the test](docs/SETUP.md#delivery-tests) or read about [replay and scaling](ARCHITECTURE.md).
 
 ## Quick start
 

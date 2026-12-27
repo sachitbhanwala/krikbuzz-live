@@ -5,7 +5,7 @@ try {
   console.log('Admin created.')
 } catch {
   console.error(
-    'Use an unused valid email and a password of 14–72 bytes. Check the database connection.',
+    'Use a valid email that is not registered and a password of at least 14 characters and at most 72 UTF-8 bytes. Check the database connection.',
   )
   process.exitCode = 1
 } finally {
