@@ -1,4 +1,4 @@
-import { setTimeout as wait } from 'node:timers/promises'
+import { setImmediate as yieldToLive, setTimeout as wait } from 'node:timers/promises'
 import type { Server as HTTP } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { Server } from 'socket.io'
@@ -50,7 +50,9 @@ const frames = new WeakMap<Event, string>()
 const replayPauseBytes = 512 * 1024
 const disconnectBytes = 4 * 1024 * 1024
 // Milliseconds after the live write. The first control requests a receipt.
-const recoveryTimes = [20, 50, 90, 150, 240, 400]
+// Get three spaced writes out early on an unacknowledged stream, then back off.
+const recoveryTimes = [10, 25, 45, 90, 180, 360]
+const liveSlots = 8
 function frame(event: Event) {
   const cached = frames.get(event)
   if (cached) return cached
@@ -118,6 +120,7 @@ type Score = ReturnType<typeof compactScore>
 const channel = 'krikbuzz:' + new URL(env.DATABASE_URL).pathname
 export class Hub {
   private reading = new Map<string, Promise<Match>>()
+  private replayPages = new Map<string, Promise<Event[]>>()
   private peers = new Set<Peer>()
   private source = randomUUID()
   // A different instance or a restart must also invalidate the cached table.
@@ -208,7 +211,7 @@ export class Hub {
           ws.on('error', () => ws.terminate())
           // Spread writes across individual milliseconds. Rotate the first
           // slot each ball so a connection never inherits a permanent delay.
-          const slot = nextSlot++ % 32
+          const slot = nextSlot++ % liveSlots
           let pending: { event: Event; timer: NodeJS.Timeout } | undefined
           const write = (event: Event) => {
             if (ws.bufferedAmount > disconnectBytes) return ws.terminate()
@@ -231,8 +234,8 @@ export class Hub {
               // an immediate standings update or a second manual delivery.
               flush()
               const delay =
-                event.type === 'ball' && event.via && this.raw.clients.size >= 8
-                  ? (slot + event.seq!) % 32
+                event.type === 'ball' && event.via && this.raw.clients.size >= liveSlots
+                  ? (slot + event.seq!) % liveSlots
                   : 0
               if (delay) pending = { event, timer: setTimeout(flush, delay) }
               else write(event)
@@ -338,6 +341,24 @@ export class Hub {
     })
     return peer
   }
+  // Coalesce identical in-flight ranges only. The next request must see any
+  // commentary edits. Never share a viewer's sync data, queue or cursor.
+  private replayPage(matchId: string, after: number, head: number) {
+    const through = Math.min(head, after + 250)
+    const key = JSON.stringify([matchId, after, through])
+    const reading = this.replayPages.get(key)
+    if (reading) return reading
+    const page = db.ball
+      .findMany({
+        where: { matchId, seq: { gt: after, lte: through } },
+        orderBy: { seq: 'asc' },
+        take: 250,
+      })
+      .then((rows) => rows.map((row) => asBall(row)))
+      .finally(() => this.replayPages.delete(key))
+    this.replayPages.set(key, page)
+    return page
+  }
   private async replay(p: Peer) {
     // Peers are queued before this read. Share only concurrent reads, never
     // a stale snapshot from a completed handshake.
@@ -364,16 +385,17 @@ export class Hub {
         await wait(20)
       }
       if (!this.peers.has(p)) return
-      const page = await db.ball.findMany({
-        where: { matchId: p.matchId, seq: { gt: p.last, lte: head.seq } },
-        orderBy: { seq: 'asc' },
-        take: 250,
-      })
+      const page = await this.replayPage(p.matchId, p.last, head.seq)
       if (!this.peers.has(p)) return
       if (!page.length) throw Error('Missing sequence')
-      for (const row of page) {
+      for (const [i, row] of page.entries()) {
+        // Let timers and Redis notifications run during a reconnect burst.
+        if (i && i % 32 === 0) {
+          await yieldToLive()
+          if (!this.peers.has(p)) return
+        }
         if (row.seq !== p.last + 1) throw Error('Non-contiguous replay')
-        p.send(asBall(row))
+        p.send(row)
         p.last = row.seq
       }
     }

@@ -389,6 +389,33 @@ test('Krikbuzz HTTP and realtime contract', { timeout: 35000 }, async (t) => {
       assert.deepEqual(fast.seqs(), [head + 1, head + 2, head + 3, head + 4])
     },
   )
+  await t.test('a reconnect burst preserves each cursor while live subscribers advance', async () => {
+    const { seq } = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
+    const live = listen(seq, url)
+    await until(() => live.events.some((e) => e.type === 'ready'))
+    const group = Array.from({ length: 16 }, (_, i) => {
+      const since = seq - (i % 2 ? 501 : 257)
+      return { ...listen(since, url), since }
+    })
+    await until(() => group.some((f) => f.events.length))
+    await tick(a.hub, true, 1)
+    await until(() => live.seqs().length === 1)
+    await until(() =>
+      group.every((f) => f.seqs().at(-1) === seq + 1 && f.events.some((e) => e.type === 'ready')),
+    )
+    for (const f of group) {
+      const ready = f.events.findIndex((e) => e.type === 'ready')
+      assert.ok(ready >= 0)
+      assert.equal(f.events[ready - 1].seq, f.events[ready].match.seq)
+      assert.deepEqual(
+        f.seqs(),
+        Array.from({ length: seq + 1 - f.since }, (_, i) => f.since + i + 1),
+      )
+      f.ws.close()
+    }
+    assert.deepEqual(live.seqs(), [seq + 1])
+    live.ws.close()
+  })
   await t.test('live recovery stops on matching Pong and stays bounded without it', async () => {
     const { seq } = await db.match.findUniqueOrThrow({ where: { id: 'demo' } })
     const feed = listen(seq - 1, url)
