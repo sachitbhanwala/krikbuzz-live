@@ -38,19 +38,6 @@ The app opens directly on **India vs Australia** at Wankhede Stadium, Mumbai. A 
   <img src="docs/images/mobile-ask.png" width="32%" alt="Ask the match answering questions about the leading scorer">
 </p>
 
-## How it works
-
-```mermaid
-flowchart LR
-    S[Ball simulator] -->|Commit delivery| P[(PostgreSQL)]
-    S -->|After commit| H[Express + WebSocket hub]
-    P -->|Ordered replay| H
-    H <-->|Across replicas| R[(Redis Pub/Sub)]
-    H <-->|Scores and fan activity| C[Next.js PWA]
-```
-
-The TypeScript backend saves the ball, scorecard and prediction results in one transaction. Each ball gets a commentary line from a local language model. Gemini supplies reusable phrasing choices, helps interpret questions and screens chat. Live delivery never waits for a Gemini response.
-
 ## Feature status
 
 | Area | Current behavior |
@@ -63,9 +50,9 @@ The TypeScript backend saves the ball, scorecard and prediction results in one t
 
 ### Delivery checks
 
-On the earlier four-match release (26 December 2026), three consecutive 50-client runs through the Singapore edge received all 9,000 live deliveries in under one second. The slowest took 776 ms. An [independent GitHub run](https://github.com/sachitbhanwala/krikbuzz-live/actions/runs/51941015416) received 500 of 500 with a 109 ms maximum. All four checked ordered replay.
+On 27 December 2026, [release 83aecb1](https://github.com/sachitbhanwala/krikbuzz-live/commit/83aecb1) passed five consecutive 50-client tests per route. Each run measured 60 new balls and verified ordered replay. The slowest of 15,000 receipts through Singapore took 728 ms. The [independent GitHub Actions run](https://github.com/sachitbhanwala/krikbuzz-live/actions/runs/52034795899) measured another 15,000 through Virginia with a maximum of 768 ms.
 
-Earlier attempts on the same release saw late deliveries, a connection reset and timeouts. These measurements cover connected WebSockets and depend on the network path and clock alignment. [Repeat the test](docs/SETUP.md#delivery-tests).
+These results cover connected clients on those routes. [Repeat the test](docs/SETUP.md#delivery-tests) or read about [replay and scaling](ARCHITECTURE.md).
 
 ## Quick start
 
@@ -74,7 +61,7 @@ With Docker Compose v2 installed, clone the project and copy the [environment te
 ```sh
 git clone https://github.com/sachitbhanwala/krikbuzz-live.git
 cd krikbuzz-live
-cp .env.example .env
+test -f .env || cp .env.example .env
 ```
 
 Run `openssl rand -hex 32` twice. In `.env`, set `JWT_SECRET` and `POSTGRES_PASSWORD` to the two different values. Then run `docker compose up --build -d` and open [localhost:4080](http://localhost:4080).
@@ -89,7 +76,7 @@ Run `openssl rand -hex 32` twice. In `.env`, set `JWT_SECRET` and `POSTGRES_PASS
 
 | Use | Tool and scope | Verification or fallback |
 | --- | --- | --- |
-| Development | OpenAI Codex assisted with implementation, debugging, tests, documentation and deployment. Image generation supplied the fictional stadium background. | [Regression checks](https://github.com/sachitbhanwala/krikbuzz-live/actions/runs/51913837390) cover the build, contracts, browser flows and two-instance delivery. |
+| Development | OpenAI Codex assisted with implementation, debugging, tests, documentation and deployment. Image generation supplied the fictional stadium background. | [Regression checks](https://github.com/sachitbhanwala/krikbuzz-live/actions/workflows/regression.yml) cover the build, contracts, browser flows and two-instance delivery. |
 | Commentary and recaps | A local neural model composes each delivery. Gemini selects reusable phrase combinations and categories for innings highlights. | The scorer supplies all player names and statistics. Local choices remain available without Gemini. |
 | Ask the match | Local rules handle common English and Hindi questions. Gemini can classify unfamiliar requests. | The server accepts only supported intents and renders recorded facts. It refuses unsupported questions. |
 | Moderation | Local checks screen messages before an optional Gemini classification. | Either check can block abuse. Contextual coverage is lower when the provider is unavailable. |

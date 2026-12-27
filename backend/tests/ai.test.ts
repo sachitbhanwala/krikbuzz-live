@@ -1,6 +1,6 @@
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, deliver, catalogue as fixtures } from '../src/cricket.js'
+import { initial, deliver, fixtures } from '../src/cricket.js'
 process.env.DATABASE_URL = 'postgresql://localhost/unused'
 process.env.PUBLIC_ORIGIN = 'http://localhost:4080'
 process.env.JWT_SECRET = 'x'.repeat(38)
@@ -80,11 +80,16 @@ test('model response validation and offline behavior', async (t) => {
 
 test('ambiguous surnames are refused even before the other batter takes the field', async (t) => {
   const model = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 503 }))
-  const start = initial(
-    1,
-    fixtures.find((f) => f.id === 'sl-ban'),
-  )
+  const start = initial()
+  // Use a test-only pair of names to exercise ambiguous surname handling.
+  start.current.bat[0].name = 'Pathum Nissanka'
+  start.current.bat[1].name = 'Kusal Mendis'
+  start.current.bat[2].name = 'Kamindu Mendis'
   const single = deliver(start, 1)
+  assert.equal(
+    facts(single.state, single.delivery, null).top,
+    'Pathum Nissanka has the top score of 1 run.',
+  )
   const boundary = deliver(single.state, 4)
   const dot = deliver(boundary.state, 0)
   const card = facts(dot.state, dot.delivery, null)

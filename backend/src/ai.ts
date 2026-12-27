@@ -130,7 +130,7 @@ export function facts(state: State, last: Delivery | undefined, lastOver: number
         (scorers.length > 1 ? ' share' : ' has') +
         ' the top score of ' +
         leaders[0].runs +
-        ' runs.'
+        (leaders[0].runs === 1 ? ' run.' : ' runs.')
       : 'No batter has scored yet.',
     extras: c.team + ' have ' + c.extras + ' extras this innings.',
     bowling: !c.finished ? c.bowl[c.bowler].name + ' is bowling for ' + c.fielding + '.' : null,

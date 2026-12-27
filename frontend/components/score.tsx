@@ -4,7 +4,7 @@ import { overs, rate, type Card } from '../../backend/src/cricket'
 import { useFixture, type Ball, type Centre } from '../lib/live'
 import { Bat } from './ui'
 
-export function Chip({ b }: { b?: Ball }) {
+function Chip({ b }: { b?: Ball }) {
   if (!b) return <span className="chip vacant" aria-label="Yet to bowl" />
   const value = b.wicket ? 'W' : b.extraType || b.runs
   return (
